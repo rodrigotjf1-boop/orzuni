@@ -234,8 +234,35 @@ descrever('autorização por clique (Postgres)', () => {
     expect(detalhes[0]).toContain('Mais 4 tentativas');
     expect(detalhes[3]).toContain('Mais 1 tentativa');
     expect(detalhes[4]).toContain('travada');
-    expect((await erroDe(autorizar(dono, um.numero, loja))).tipo).toBe('limite-de-chamadas');
+    const travada = await erroDe(autorizar(dono, um.numero, loja));
+    expect(travada.tipo).toBe('limite-de-chamadas');
+    expect(travada.detalhe).toMatch(/^Muitas senhas erradas: a autorização fica travada por 1[45] minutos\. O login no Orzuni continua normal\.$/);
+    expect(travada.retryAfterSeg).toBeGreaterThan(14 * 60);
     expect(((await svc.lerParaTela(dono, um.numero)) as TelaDoPedido).travadaAte).not.toBeNull();
+    // A certa, enquanto travada, não confere nem conta; as erradas da página não contam na entrada: o login continua normal
+    const contadas = async (p: string) => (await pool.query(`select erros from senha_tentativa where porta = $1 and usuario_id = $2`, [p, dono.id])).rows;
+    expect(await contadas('confirmacao')).toEqual([{ erros: 5 }]);
+    expect(await contadas('entrada')).toEqual([]);
+    expect(await usuarios.autenticar(dono.email, SENHA)).toMatchObject({ id: dono.id });
+  });
+
+  it('a senha certa zera as erradas da página, mesmo quando falta confirmar a outra empresa', async () => {
+    const dono = await novoDono();
+    const loja = await novaLoja(dono.tenant, 'Loja J2');
+    const um = await pedir();
+    for (let i = 0; i < 3; i++) await erroDe(autorizar(dono, um.numero, loja, { senha: 'errada-123' }));
+    expect((await erroDe(autorizar(dono, um.numero, loja, { confirmo_outra_empresa: false }))).detalhe).toContain('Confirme');
+    expect((await erroDe(autorizar(dono, um.numero, loja, { senha: 'errada-123' }))).detalhe).toContain('Mais 4 tentativas');
+  });
+
+  it('o login travado não trava a página de quem já está na sessão', async () => {
+    const dono = await novoDono();
+    const loja = await novaLoja(dono.tenant, 'Loja J3');
+    const um = await pedir();
+    for (let i = 0; i < 10; i++) expect(await usuarios.autenticar(dono.email, 'errada-123')).toBeNull();
+    expect(await usuarios.autenticar(dono.email, SENHA)).toBeNull();
+    const { redirect } = await autorizar(dono, um.numero, loja);
+    expect(codigoDa(redirect)).toMatch(/^orz_ac_/);
   });
 
   it('recusar volta com access_denied e o pedido não serve mais', async () => {
