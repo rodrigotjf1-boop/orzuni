@@ -16,8 +16,7 @@ export const VALIDADE_DO_PEDIDO_MS = 10 * 60_000;
 export const VALIDADE_DO_CODIGO_MS = 10 * 60_000;
 /** A versão do texto mostrado ao dono (guardado como prova). Mudou o texto, sobe o número. */
 export const VERSAO_DO_TEXTO = 1;
-export const MAX_ERROS_SENHA = 5;
-export const MINUTOS_DA_TRAVA = 15;
+// A trava da senha da página (5 erradas em 15 minutos travam 15 minutos) é a da confirmação: `usuario/trava-da-senha.ts`.
 
 // ───────────────────────────── o número do pedido, o código e o PKCE ─────────────────────────────
 

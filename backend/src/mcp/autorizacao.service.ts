@@ -13,6 +13,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ErroProblema, gerarChave, type TokenDmsId } from '../dms/integracao-dms';
 import { HubService } from '../hub/hub.service';
 import { StoreService } from '../store/store.service';
+import { minutosQueFaltam, REGUA_DA_CONFIRMACAO, travadaAteNaPorta } from '../usuario/trava-da-senha';
 import { UsuarioService } from '../usuario/usuario.service';
 import {
   APLICATIVOS_DO_CLIQUE,
@@ -25,8 +26,6 @@ import {
   formatoDoPedido,
   gerarCodigo,
   gerarPedido,
-  MAX_ERROS_SENHA,
-  MINUTOS_DA_TRAVA,
   naOrdemDoCatalogo,
   opcionaisLigadas,
   type PermissaoDaTela,
@@ -287,14 +286,9 @@ export class AutorizacaoService {
     return p ? urlDeVolta(p.volta, { error: 'invalid_request_uri', state: p.estado, iss: this.emissor }) : null;
   }
 
-  private async travadaAte(usuarioId: string): Promise<Date | null> {
-    const [r] = await this.store.query(
-      `select count(*)::int as n, max(em) as ultima from autorizacao_senha_erro
-        where usuario_id = $1 and em > now() - make_interval(mins => $2)`,
-      [usuarioId, MINUTOS_DA_TRAVA],
-    );
-    if (!r || r.n < MAX_ERROS_SENHA) return null;
-    return new Date(new Date(r.ultima).getTime() + MINUTOS_DA_TRAVA * 60_000);
+  /** Até quando a senha desta conta está travada na página (a trava da confirmação, `usuario/trava-da-senha.ts`). */
+  private travadaAte(usuarioId: string): Promise<Date | null> {
+    return travadaAteNaPorta(this.store, 'confirmacao', usuarioId);
   }
 
   private async lojasDaTela(tenant: string, aplicativo: string, contaPede: ContaQuePede): Promise<LojaDaTela[]> {
@@ -353,25 +347,27 @@ export class AutorizacaoService {
     if (!a) throw new ErroProblema('cliente-invalido', SEM_CLIQUE);
     if (this.parado(p.aplicativo)) throw new ErroProblema('integracao-parada', PARADO);
 
-    const trava = await this.travadaAte(dono.id);
-    if (trava) {
-      const seg = Math.max(1, Math.ceil((trava.getTime() - Date.now()) / 1000));
-      throw new ErroProblema('limite-de-chamadas', `Muitas senhas erradas: a autorização fica travada por ${MINUTOS_DA_TRAVA} minutos. O login no Orzuni continua normal.`, { retryAfterSeg: seg });
-    }
+    // A senha de quem está na sessão, com a trava da confirmação contada nesta conta (a vez reservada antes de conferir:
+    // N envios ao mesmo tempo no limite fazem UMA conferência). Travada, recusa sem conferir, com o prazo.
     const senha = typeof b.senha === 'string' ? b.senha : '';
-    const conferido = senha ? await this.usuarios.autenticar(dono.email, senha) : null;
-    if (!conferido || conferido.id !== dono.id) {
-      await this.store.query(`insert into autorizacao_senha_erro (usuario_id) values ($1)`, [dono.id]);
-      const [r] = await this.store.query(
-        `select count(*)::int as n from autorizacao_senha_erro where usuario_id = $1 and em > now() - make_interval(mins => $2)`,
-        [dono.id, MINUTOS_DA_TRAVA],
-      );
-      const faltam = Math.max(0, MAX_ERROS_SENHA - (r?.n ?? MAX_ERROS_SENHA));
+    const conferida = await this.usuarios.confirmarSenha(dono.id, senha);
+    if (!conferida.ok) {
+      const { erros, minutos } = REGUA_DA_CONFIRMACAO;
+      if (conferida.travada) {
+        const faltam = minutosQueFaltam(conferida.travadaAte, REGUA_DA_CONFIRMACAO);
+        const seg = conferida.travadaAte ? Math.max(1, Math.ceil((conferida.travadaAte.getTime() - Date.now()) / 1000)) : minutos * 60;
+        throw new ErroProblema(
+          'limite-de-chamadas',
+          `Muitas senhas erradas: a autorização fica travada por ${faltam} ${faltam === 1 ? 'minuto' : 'minutos'}. O login no Orzuni continua normal.`,
+          { retryAfterSeg: seg },
+        );
+      }
+      const faltam = Math.max(0, erros - conferida.erros);
       throw new ErroProblema(
         'regra-invalida',
-        faltam > 0
-          ? `Senha errada. Mais ${faltam} ${faltam === 1 ? 'tentativa' : 'tentativas'} e a autorização trava por ${MINUTOS_DA_TRAVA} minutos.`
-          : `Senha errada. A autorização ficou travada por ${MINUTOS_DA_TRAVA} minutos.`,
+        conferida.travou || faltam === 0
+          ? `Senha errada. A autorização ficou travada por ${minutos} minutos.`
+          : `Senha errada. Mais ${faltam} ${faltam === 1 ? 'tentativa' : 'tentativas'} e a autorização trava por ${minutos} minutos.`,
       );
     }
     if (b.confirmo_outra_empresa !== true) {
@@ -398,7 +394,6 @@ export class AutorizacaoService {
       [p.id, dono.tenant, dono.id, loja.id, JSON.stringify(concedidas), texto, VERSAO_DO_TEXTO, hash, VALIDADE_DO_CODIGO_MS / 1000],
     );
     if (!feito) throw new ErroProblema('autorizacao-invalida', PEDIDO_INVALIDO);
-    await this.store.query(`delete from autorizacao_senha_erro where usuario_id = $1`, [dono.id]).catch(() => {});
     return { redirect: urlDeVolta(feito.volta, { code: codigo, state: feito.estado, iss: this.emissor }) };
   }
 
