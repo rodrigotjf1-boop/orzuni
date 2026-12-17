@@ -41,6 +41,10 @@
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2"
   },
+  "allowScripts": {
+    "@nestjs/core": false,
+    "fsevents": false
+  },
   "jest": {
     "moduleFileExtensions": ["js", "json", "ts"],
     "rootDir": "src",
