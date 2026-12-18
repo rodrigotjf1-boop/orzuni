@@ -88,6 +88,13 @@ describe('o pedido empurrado', () => {
     expect('erro' in c && c.erro).toContain(trecho);
   });
 
+  it('o CNPJ com letras (o alfanumérico) vale: sem a pontuação e em maiúscula', () => {
+    const c = conferirPedido(corpoBom({ conta_cnpj: '12.abc.345/01de-35' }), REGEM, 'app-regem', [VOLTA]);
+    expect(c).toMatchObject({ contaPede: { cnpj: '12ABC34501DE35' } });
+    const torto = conferirPedido(corpoBom({ conta_cnpj: '12ABC34501DEXX' }), REGEM, 'app-regem', [VOLTA]);
+    expect('erro' in torto && torto.erro).toContain('conta_cnpj');
+  });
+
   it('sem CNPJ vale (a página trata como outra empresa)', () => {
     const c = conferirPedido(corpoBom({ conta_cnpj: '' }), REGEM, 'app-regem', [VOLTA]);
     expect(c).toMatchObject({ contaPede: { cnpj: null } });
@@ -172,8 +179,9 @@ describe('a decisão do dono', () => {
     for (const n of REGEM.naoPode) expect(a).toContain(n);
   });
 
-  it('CNPJ com máscara; o que não tem 14 dígitos sai nulo', () => {
+  it('CNPJ com máscara, também o com letras; o que não tem a forma do CNPJ sai nulo', () => {
     expect(cnpjComMascara('98765432000110')).toBe('98.765.432/0001-10');
+    expect(cnpjComMascara('12abc34501de35')).toBe('12.ABC.345/01DE-35');
     expect(cnpjComMascara('123')).toBeNull();
     expect(cnpjComMascara(null)).toBeNull();
   });
