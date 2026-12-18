@@ -8,6 +8,14 @@ on:
 
 # O token do GitHub em cada job so le o repositorio, e nenhum checkout guarda a credencial no .git do executor (AG0,
 # A27: o zizmor confere). As acoes vem presas pelo commit, com a versao no comentario; o Dependabot as atualiza (A28).
+#
+# O primeiro passo de cada job e o harden-runner (AG0, A30), que anota cada conexao que o executor abre
+# (egress-policy: audit = so anota, nao barra). No job que instala do npm (build), as pecas vem pelo Secure Registry
+# dele: versao publicada ha menos de 3 dias (o mesmo prazo do Dependabot e do .npmrc de cada pasta) e peca conhecida
+# como comprometida nao sao entregues, e o npm ci para. Por isso o setup-node vai sem o cache do npm: a peca que viesse
+# do cache nao passaria pelo registro. A politica das pecas em si (script de instalacao so o revisado no "allowScripts"
+# do package.json, nada de git nem de endereco solto) mora no backend/.npmrc e no frontend/.npmrc (A45) e passa a
+# valer com o Node 24 (A40): o npm 10 do Node 22 ignora aquelas chaves.
 permissions:
   contents: read
 
@@ -21,6 +29,13 @@ jobs:
       run:
         working-directory: ${{ matrix.pacote }}
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -28,8 +43,7 @@ jobs:
         with:
           node-version: 22.24.0
           check-latest: true
-          cache: npm
-          cache-dependency-path: ${{ matrix.pacote }}/package-lock.json
+          package-manager-cache: false
       - run: node -v
       - run: npm ci
         if: matrix.pacote != 'backend'
@@ -51,6 +65,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
