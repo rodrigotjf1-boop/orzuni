@@ -3,7 +3,8 @@
 # No grupo entram so a versao menor e a correcao; a versao principal nao vem (NestJS, Next, React, TypeScript,
 # @types/node e as outras): cada troca dessas tem plano proprio, com o CI provando.
 # O @modelcontextprotocol/server e o zod estao em versao exata no package.json do backend: ficam de fora, e trocar um
-# deles e decisao a parte. As imagens Docker tambem ficam de fora (o Node exato anda junto no Dockerfile e no CI).
+# deles e decisao a parte. A imagem Docker fica presa pela versao exata e pelo digest (AG0, A29): daqui so vem o digest
+# novo da MESMA tag, depois de 3 dias. A versao do Node anda junto no Dockerfile e no CI e muda por decisao.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -65,4 +66,22 @@ updates:
       acoes:
         patterns: ['*']
         update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  # So o digest novo da MESMA tag, depois de 3 dias: a versao das imagens muda por decisao (comentario do topo).
+  - package-ecosystem: docker
+    directories: ['/']
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      imagens:
+        patterns: ['*']
+    ignore:
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     open-pull-requests-limit: 1
