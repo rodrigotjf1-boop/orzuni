@@ -57,6 +57,38 @@ jobs:
           NODE_ENV: production
       - run: npm run build
 
+  # O Dokploy monta a API com o Nixpacks, que instala com o npm 9 sobre o Node 24 (o log do deploy diz "setup |
+  # nodejs_24, npm-9_x"). O npm 9 confere o lock de outro jeito que o npm 10 do job acima: um lock que passa aqui
+  # pode parar o deploy com "Missing: <peca> from lock file". Este job instala como o Nixpacks, ate a API sair do
+  # Nixpacks para o Dockerfile (AG0, A35). Os scripts das pecas ficam de fora: a conferencia do lock vem antes deles.
+  nixpacks:
+    name: npm ci como o Nixpacks do Dokploy (npm 9)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          check-latest: true
+          package-manager-cache: false
+      - name: npm ci pelo npm 9 (NODE_ENV=production, como o painel)
+        run: npx -y npm@9.8.1 ci --ignore-scripts
+        env:
+          NODE_ENV: production
+
   # Segredo nos commits novos e erro nos proprios workflows (AG0, A27), a cada envio. O gitleaks le so o que o envio
   # trouxe: desde o commit de antes do envio; no PR novo ou com a historia reescrita, desde onde o ramo saiu da main.
   # As duas ferramentas vem presas: o gitleaks pela soma do arquivo, o zizmor pela impressao digital da imagem.
