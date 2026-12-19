@@ -14,8 +14,8 @@ on:
 # dele: versao publicada ha menos de 3 dias (o mesmo prazo do Dependabot e do .npmrc de cada pasta) e peca conhecida
 # como comprometida nao sao entregues, e o npm ci para. Por isso o setup-node vai sem o cache do npm: a peca que viesse
 # do cache nao passaria pelo registro. A politica das pecas em si (script de instalacao so o revisado no "allowScripts"
-# do package.json, nada de git nem de endereco solto) mora no backend/.npmrc e no frontend/.npmrc (A45) e passa a
-# valer com o Node 24 (A40): o npm 10 do Node 22 ignora aquelas chaves.
+# do package.json, nada de git nem de endereco solto) mora no backend/.npmrc e no frontend/.npmrc (A45) e vale aqui
+# com o npm 11.21.3 do Node 24.24.0 (A40).
 permissions:
   contents: read
 
@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.24.0
+          node-version: 24.24.0
           check-latest: true
           package-manager-cache: false
       - run: node -v
@@ -80,6 +80,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nixpacks"
           tar -xzf "$RUNNER_TEMP/nixpacks.tgz" -C "$RUNNER_TEMP/nixpacks"
           "$RUNNER_TEMP/nixpacks/nixpacks" --version
+      # O Nixpacks escolhe o Node pelo "engines" do backend/package.json, e hoje escolhe a linha 24 (o log do deploy
+      # diz nodejs_24). Uma mudanca no "engines" pode leva-lo a outra linha sem erro nenhum: o plano tem de dizer
+      # nodejs_24 (AG0, A40).
+      - name: O plano do Nixpacks usa o Node 24
+        run: |
+          "$RUNNER_TEMP/nixpacks/nixpacks" plan backend --env NODE_ENV=production > "$RUNNER_TEMP/plano.json"
+          grep -o '"nodejs_[0-9]*"' "$RUNNER_TEMP/plano.json"
+          grep -q '"nodejs_24"' "$RUNNER_TEMP/plano.json" || { echo "::error::o Nixpacks nao escolheu o Node 24"; exit 1; }
       - name: Monta a imagem da API (NODE_ENV=production, como o painel)
         run: '"$RUNNER_TEMP/nixpacks/nixpacks" build backend --name orzuni-api-ensaio --env NODE_ENV=production'
 
