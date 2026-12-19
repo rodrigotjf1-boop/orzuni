@@ -207,8 +207,9 @@ export function conferirPedido(
   const nome = texto(corpo.conta_nome);
   if (nome.length < 1 || nome.length > 120) return { erro: 'conta_nome precisa ter de 1 a 120 caracteres.' };
   const cnpjBruto = texto(corpo.conta_cnpj);
-  const cnpj = cnpjBruto ? cnpjBruto.replace(/[.\-/\s]/g, '') : '';
-  if (cnpj && !/^\d{14}$/.test(cnpj)) return { erro: 'conta_cnpj precisa ter 14 dígitos (ou ficar vazio).' };
+  const cnpj = cnpjBruto ? cnpjSemPontuacao(cnpjBruto) : '';
+  if (cnpj && !FORMA_DO_CNPJ.test(cnpj))
+    return { erro: 'conta_cnpj precisa ter as 14 posições do CNPJ — números, ou letras e números no CNPJ alfanumérico (ou ficar vazio).' };
   const email = texto(corpo.conta_email).toLowerCase();
   if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { erro: 'conta_email precisa ser um e-mail.' };
   const marca = texto(corpo.conta_marca);
@@ -248,12 +249,19 @@ export function escoposDaTroca(antigos: unknown, concedidas: readonly string[]):
   return naOrdemDoCatalogo([...velhos, ...concedidas].filter(cabeNaClasseDms));
 }
 
-const soDigitos = (v: string | null | undefined): string => String(v ?? '').replace(/\D/g, '');
+/**
+ * A forma do CNPJ sem a pontuação: 12 posições de números, ou letras e números no CNPJ alfanumérico da Receita, e os 2
+ * dígitos verificadores. Só a forma: os dígitos verificadores não se conferem (a página mostra o CNPJ para o dono decidir).
+ */
+const FORMA_DO_CNPJ = /^[0-9A-Z]{12}\d{2}$/;
 
-/** "11.222.333/0001-00"; o que não tem 14 dígitos sai nulo. */
+/** O CNPJ como se guarda: sem a pontuação e com as letras em maiúscula. */
+const cnpjSemPontuacao = (v: string | null | undefined): string => String(v ?? '').replace(/[.\-/\s]/g, '').toUpperCase();
+
+/** "11.222.333/0001-00" (ou "12.ABC.345/01DE-35"); o que não tem a forma do CNPJ sai nulo. */
 export function cnpjComMascara(cnpj: string | null | undefined): string | null {
-  const d = soDigitos(cnpj);
-  if (d.length !== 14) return null;
+  const d = cnpjSemPontuacao(cnpj);
+  if (!FORMA_DO_CNPJ.test(d)) return null;
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
 }
 
