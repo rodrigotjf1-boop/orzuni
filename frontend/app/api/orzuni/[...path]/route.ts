@@ -60,18 +60,21 @@ async function forward(req: NextRequest, path: string[]) {
   });
 }
 
-export async function GET(req: NextRequest, ctx: { params: { path: string[] } }) {
-  return forward(req, ctx.params.path);
+// No Next 15 o `params` da rota chega como promessa.
+type Contexto = { params: Promise<{ path: string[] }> };
+
+export async function GET(req: NextRequest, ctx: Contexto) {
+  return forward(req, (await ctx.params).path);
 }
-export async function PATCH(req: NextRequest, ctx: { params: { path: string[] } }) {
-  return forward(req, ctx.params.path);
+export async function PATCH(req: NextRequest, ctx: Contexto) {
+  return forward(req, (await ctx.params).path);
 }
-export async function POST(req: NextRequest, ctx: { params: { path: string[] } }) {
-  return forward(req, ctx.params.path);
+export async function POST(req: NextRequest, ctx: Contexto) {
+  return forward(req, (await ctx.params).path);
 }
-export async function PUT(req: NextRequest, ctx: { params: { path: string[] } }) {
-  return forward(req, ctx.params.path);
+export async function PUT(req: NextRequest, ctx: Contexto) {
+  return forward(req, (await ctx.params).path);
 }
-export async function DELETE(req: NextRequest, ctx: { params: { path: string[] } }) {
-  return forward(req, ctx.params.path);
+export async function DELETE(req: NextRequest, ctx: Contexto) {
+  return forward(req, (await ctx.params).path);
 }
