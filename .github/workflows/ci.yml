@@ -91,6 +91,45 @@ jobs:
       - name: Monta a imagem da API (NODE_ENV=production, como o painel)
         run: '"$RUNNER_TEMP/nixpacks/nixpacks" build backend --name orzuni-api-ensaio --env NODE_ENV=production'
 
+  # A imagem do Dockerfile, pronta para a troca no painel (AG0, A35): sobe de verdade, sem banco e com valores
+  # sorteados na hora, e o job confere por dentro a versao do Node, que o processo nao e root e que a saude da propria imagem passa.
+  # Sem as chaves, em producao, a API recusa subir: a ultima linha prova que a imagem nao mudou isso.
+  imagem:
+    name: a API montada pelo Dockerfile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Monta a imagem
+        run: docker build -t orzuni-api:prova .
+      - name: O Node e o usuario de dentro da imagem
+        run: |
+          test "$(docker run --rm orzuni-api:prova node -v)" = "v24.24.0"
+          test "$(docker run --rm orzuni-api:prova id -un)" = "node"
+      - name: A API sobe sem root e a saude passa
+        run: |
+          ORZUNI_API_KEYS="$(openssl rand -hex 16)"; ORZUNI_JWT_SECRET="$(openssl rand -hex 32)"; ORZUNI_CIFRA_SEGREDO="$(openssl rand -hex 32)"
+          export ORZUNI_API_KEYS ORZUNI_JWT_SECRET ORZUNI_CIFRA_SEGREDO
+          docker run -d --name api --health-interval=1s --health-start-period=1s -e CORS_ORIGIN=https://exemplo.test \
+            -e ORZUNI_API_KEYS -e ORZUNI_JWT_SECRET -e ORZUNI_CIFRA_SEGREDO orzuni-api:prova
+          for _ in $(seq 1 60); do
+            s="$(docker inspect -f '{{.State.Health.Status}}' api)"
+            [ "$s" = "healthy" ] && break
+            sleep 1
+          done
+          if [ "$s" != "healthy" ]; then docker logs --tail 40 api; docker inspect -f '{{json .State.Health}}' api; exit 1; fi
+          test "$(docker exec api stat -c %U /proc/1)" = "node"
+          docker rm -f api
+      - name: Sem as chaves, a API recusa subir em producao
+        run: |
+          if docker run --rm orzuni-api:prova > saida.txt 2>&1; then echo "::error::subiu sem as chaves"; exit 1; fi
+          grep -q "ORZUNI_API_KEYS ausente" saida.txt
+
   # Segredo nos commits novos e erro nos proprios workflows (AG0, A27), a cada envio. O gitleaks le so o que o envio
   # trouxe: desde o commit de antes do envio; no PR novo ou com a historia reescrita, desde onde o ramo saiu da main.
   # As duas ferramentas vem presas: o gitleaks pela soma do arquivo, o zizmor pela impressao digital da imagem.
