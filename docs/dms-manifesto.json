@@ -5,7 +5,7 @@
     "version": "1.3.0",
     "description": "A porta MCP que os produtos da DMS ligados à loja usam para ver e mexer no cardápio da loja no iFood: itens, preços, pausas, complementos e os alertas do vigia. Credencial: o token do DMS ID com o segredo da ligação (DMS-Ligacao).",
     "x-dms-produto": "orzuni",
-    "x-dms-pacote": "0.10.1"
+    "x-dms-pacote": "0.13.0"
   },
   "servers": [
     {
