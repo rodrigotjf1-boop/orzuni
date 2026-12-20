@@ -12,6 +12,9 @@ import {
 } from './trava-da-senha';
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/** O maior endereço de e-mail que existe (RFC 5321, com a errata 1690). O tamanho se confere antes do formato. */
+const MAX_DO_EMAIL = 254;
+const emailValido = (e: string) => e.length <= MAX_DO_EMAIL && EMAIL_RE.test(e);
 
 /** A senha conferida dentro da sessão: certa, errada (com quantas erradas e se travou agora) ou recusada pela trava. */
 export type ConfirmacaoDaSenha =
@@ -28,7 +31,7 @@ export class UsuarioService {
   /** Cria uma conta (e-mail + senha). Sem confirmação por e-mail nesta fase. */
   async cadastrar(email: string, senha: string): Promise<{ ok: boolean; erro?: string; userId?: string }> {
     const e = (email ?? '').trim().toLowerCase();
-    if (!EMAIL_RE.test(e)) return { ok: false, erro: 'e-mail inválido' };
+    if (!emailValido(e)) return { ok: false, erro: 'e-mail inválido' };
     if ((senha ?? '').length < 8) return { ok: false, erro: 'a senha precisa de ao menos 8 caracteres' };
     if (!this.store.temBanco) return { ok: false, erro: 'banco indisponível' };
     try {
@@ -54,7 +57,7 @@ export class UsuarioService {
    */
   async autenticar(email: string, senha: string): Promise<{ id: string; tenant: string; email: string } | null> {
     const e = (email ?? '').trim().toLowerCase();
-    if (!EMAIL_RE.test(e) || !senha || !this.store.temBanco) return null;
+    if (!emailValido(e) || !senha || !this.store.temBanco) return null;
     try {
       const rows = await this.store.query(
         `select id, tenant_id, email, senha_hash from usuario where lower(email) = $1 limit 1`,
