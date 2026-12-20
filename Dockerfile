@@ -20,6 +20,8 @@ COPY backend/package*.json backend/.npmrc ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 EXPOSE 3100
+# O npm que vem na base só serve para montar: na imagem que vai para o ar ele é peça a mais, sem uso.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 # Sem root (AG0, A35): a API só lê o que a construção deixou aqui e escuta na 3100; não grava nada em disco.
 USER node
 # Saúde pelo manifesto público (não toca no banco), na porta do PORT.
