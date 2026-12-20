@@ -130,6 +130,57 @@ jobs:
           if docker run --rm orzuni-api:prova > saida.txt 2>&1; then echo "::error::subiu sem as chaves"; exit 1; fi
           grep -q "ORZUNI_API_KEYS ausente" saida.txt
 
+  # A imagem da tela (frontend/Dockerfile), pela mesma regra (AG0, A35). Alem do usuario e da saude, a prova cobre o que
+  # so apareceria no ar: as variaveis lidas quando o servidor roda, e nao na montagem. Uma API de mentira responde no
+  # lugar da nossa; a sessao assinada com o segredo sorteado agora passa, e a assinada com outro segredo leva 401.
+  imagem-da-tela:
+    name: a tela montada pelo Dockerfile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Monta a imagem
+        run: docker build -f frontend/Dockerfile -t orzuni-web:prova .
+      - name: O Node e o usuario de dentro da imagem
+        run: |
+          test "$(docker run --rm orzuni-web:prova node -v)" = "v24.24.0"
+          test "$(docker run --rm orzuni-web:prova id -un)" = "node"
+      - name: A tela sobe sem root, a saude passa e as variaveis valem
+        run: |
+          ORZUNI_JWT_SECRET="$(openssl rand -hex 32)"; OUTRO="$(openssl rand -hex 32)"
+          export ORZUNI_JWT_SECRET
+          docker network create prova
+          docker run -d --name api-de-mentira --network prova orzuni-web:prova \
+            node -e "require('http').createServer((q,s)=>{s.setHeader('content-type','application/json');s.end(JSON.stringify({eco:q.url}))}).listen(8080,'0.0.0.0')"
+          docker run -d --name web --network prova -p 3000:3000 --health-interval=1s --health-start-period=1s \
+            -e ORZUNI_JWT_SECRET -e ORZUNI_API_BASE=http://api-de-mentira:8080 orzuni-web:prova
+          for _ in $(seq 1 60); do
+            s="$(docker inspect -f '{{.State.Health.Status}}' web)"
+            [ "$s" = "healthy" ] && break
+            sleep 1
+          done
+          if [ "$s" != "healthy" ]; then docker logs --tail 40 web; docker inspect -f '{{json .State.Health}}' web; exit 1; fi
+          test "$(docker exec web stat -c %U /proc/1)" = "node"
+          sessao() {
+            SEGREDO="$1" node -e "
+              const b = (x) => Buffer.from(JSON.stringify(x)).toString('base64url');
+              const t = b({ alg: 'HS256', typ: 'JWT' }) + '.' + b({ sub: 'prova', tenant: 'prova', email: 'prova@exemplo.test', exp: Math.floor(Date.now() / 1000) + 300 });
+              console.log(t + '.' + require('crypto').createHmac('sha256', process.env.SEGREDO).update(t).digest('base64url'));"
+          }
+          pedir() { curl -s -o corpo.txt -w '%{http_code}' -H "Cookie: orz_session=$1" http://127.0.0.1:3000/api/orzuni/v1/minhas-lojas; }
+          test "$(curl -s -o pagina.txt -w '%{http_code} %{redirect_url}' http://127.0.0.1:3000/)" = "307 http://127.0.0.1:3000/login"
+          curl -fsS http://127.0.0.1:3000/login | grep -oE '/_next/static/[^"]+\.css' | head -1 > estilo.txt
+          curl -fsS -o estilo.css "http://127.0.0.1:3000$(cat estilo.txt)" && test -s estilo.css
+          boa="$(pedir "$(sessao "$ORZUNI_JWT_SECRET")")"; corpo="$(cat corpo.txt)"; echo "$boa $corpo"
+          test "$boa" = "200" && test "$corpo" = '{"eco":"/v1/minhas-lojas"}'
+          test "$(pedir "$(sessao "$OUTRO")")" = "401"
+          docker rm -f web api-de-mentira
+
   # Segredo nos commits novos e erro nos proprios workflows (AG0, A27), a cada envio. O gitleaks le so o que o envio
   # trouxe: desde o commit de antes do envio; no PR novo ou com a historia reescrita, desde onde o ramo saiu da main.
   # As duas ferramentas vem presas: o gitleaks pela soma do arquivo, o zizmor pela impressao digital da imagem.
