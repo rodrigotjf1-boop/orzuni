@@ -50,8 +50,8 @@ PATCH  /itens/{pdv}/preco            → { "preco": 33.5 }
 PATCH  /itens/{pdv}/status           → { "status": "pausado" | "no_ar" }
 PATCH  /precos                       → { "itens": [ { "pdv": "2051", "preco": 33.5 } ] }  (lote)
 GET    /loja                         → status da loja no iFood
-GET    /loja/interrupcoes            → pausas (interrupções) vigentes
-POST   /loja/interrupcoes            → { "descricao": "...", "inicio": "ISO", "fim": "ISO" }  (pausar a loja)
+GET    /loja/interrupcoes            → pausas (interrupções) vigentes e futuras, na hora da loja com o deslocamento (vazia = nenhuma; 503 = o iFood não entregou a lista, ou o cadastro da loja, que diz a hora)
+POST   /loja/interrupcoes            → { "descricao": "...", "inicio": "ISO", "fim": "ISO" }  (pausar a loja; ISO sem fuso = hora da loja)
 GET    /vigia/alertas                → itens fora do ar e há quanto tempo (o vigia como serviço)
 ```
 
@@ -167,7 +167,7 @@ por **código de PDV**.
 | `alertas_listar` | `vigia.ler` | itens fora do ar e há quanto tempo |
 | `loja_status_ler` | `loja.ler` | o status da loja no iFood |
 | `loja_horarios_ler` | `loja.ler` | o horário de funcionamento |
-| `interrupcoes_listar` | `loja.ler` | as pausas (interrupções) vigentes e futuras |
+| `interrupcoes_listar` | `loja.ler` | as pausas (interrupções) vigentes e futuras, na hora da loja com o deslocamento (`2026-11-10T14:00:00-03:00`); lista vazia = nenhuma, e a leitura que falhou vem como erro |
 
 **Escrita** (exigem `chaveIdempotencia`, 8–100 caracteres)
 
@@ -182,7 +182,7 @@ por **código de PDV**.
 | `complemento_nome_definir` | `catalogo.escrever` | muda o nome de uma opção (por código ou id; ≤ 100) |
 | `item_codigo_pdv_definir` | `catalogo.escrever` | troca o código de PDV de um item (recusa se o novo já existe) |
 | `item_foto_definir` | `catalogo.escrever` | troca a foto de um item; `imagem` em data-URI JPEG/PNG, até 8 MB (quadrada, ≥ 300×300 px) |
-| `interrupcao_criar` | `loja.escrever` | pausa a LOJA inteira (duração 1 min–7 dias) |
+| `interrupcao_criar` | `loja.escrever` | pausa a LOJA inteira (duração 1 min–7 dias); `inicio`/`fim` sem fuso = hora da loja, com Z ou deslocamento também serve; devolve o horário gravado no iFood e `confere` |
 | `interrupcao_remover` | `loja.escrever` | remove uma pausa pelo id (idempotente) |
 
 ### 2.6 Envelope das escritas
@@ -193,17 +193,25 @@ frase legível em pt-BR (no sucesso um resumo, na recusa o motivo), nunca o JSON
 - `situacao`: `aplicado` · `sem_mudanca` · `nao_encontrado` · `parcial` · `recusado`
 - `repetido`: `true` quando a resposta veio da MESMA `chaveIdempotencia` (não gravou de novo)
 - `antes` / `depois`, `opcoes`, `campos`, `de`/`para`: os detalhes conforme a ferramenta
+- `confere` (em `interrupcao_criar`): `true` = o iFood gravou o horário pedido; `false` = gravou outro (`inicio`/`fim`
+  trazem o gravado: não conte com a pausa antes de conferir); `null` = não deu para conferir (`inicio`/`fim` são os
+  enviados): não li o horário gravado ou o fuso da loja, ou ela fica fora do horário de Brasília (AC, AM, RR, RO, MT e MS;
+  o fuso sai da UF, e o iFood não informa o que a loja tem lá)
 - recusa (`nao_encontrado`/`recusado` → também `isError: true`): **`codigo`** distinto + **`pode_repetir`**
 
 Códigos de recusa: `pdv_inexistente` · `opcao_inexistente` · `codigo_ja_existe` · `dados_invalidos` ·
 `imagem_grande` (foto acima de 8 MB) · `conflito` · `ifood_indisponivel` (pode repetir) · `erro_ifood` ·
 `erro_interno` (pode repetir) · `chave_reutilizada` (a mesma `chaveIdempotencia` com outro pedido).
+Na pausa da loja: `interrupcao_sobreposta` (traz sempre a pausa que já vale; sem conseguir ver qual é, a
+recusa é `erro_ifood` com `pode_repetir: true`) · `interrupcao_duracao_invalida` ·
+`interrupcao_datas_invalidas` · `interrupcao_recem_criada` (pode repetir).
 
 ### 2.7 Idempotência
 
 Toda escrita leva `chaveIdempotencia` (8–100 caracteres, única por ação). A MESMA chave com o MESMO
 pedido devolve o resultado guardado (`repetido: true`) sem gravar de novo; a mesma chave com um pedido
-**diferente** é recusada (`chave_reutilizada`). Gere uma chave nova por ação (ex.: um UUID).
+**diferente** é recusada (`chave_reutilizada`). Gere uma chave nova por ação (ex.: um UUID). O que veio com
+`pode_repetir: true` não fica guardado: repita com a mesma chave e o mesmo pedido, e a porta vai ao iFood de novo.
 
 ### 2.8 Permissões (escopos)
 

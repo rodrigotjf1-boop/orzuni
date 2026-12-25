@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type LojaPainel, type Interrupcao, type TurnoHorario } from '@/lib/api';
 import { useToast } from '@/components/toast';
 
@@ -15,10 +15,15 @@ const DIAS: Array<{ k: string; l: string }> = [
 const rotuloDia = (k: string) => DIAS.find((d) => d.k === k)?.l ?? k;
 const toMin = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 const fromMin = (t: number) => `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
-// datetime-local (local) helpers
-const paraInput = (d: Date) => { const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
-// o iFood devolve a data/hora em UTC, às vezes SEM o 'Z' — normaliza p/ exibir no fuso local
-const fmtBR = (iso: string) => { try { const s = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : iso + 'Z'; return new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
+// A pausa é na hora DA LOJA, na lista e no formulário, e não na de quem abre a tela.
+// o texto do datetime-local no relógio da loja (enquanto não se sabe o fuso dela, no do navegador)
+const paraInput = (d: Date, fuso?: string | null) => {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: fuso ?? undefined, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+};
+// a API manda a hora da loja com o deslocamento (2026-12-24T18:00:01-03:00): mostra o relógio do texto
+const fmtBR = (iso: string) => { const m = /^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(iso); return m ? `${m[2]}/${m[1]}, ${m[3]}` : iso; };
 
 const box = { background: 'var(--ink)', border: '1px solid var(--line)', borderRadius: 10, color: 'var(--cream)', fontFamily: 'inherit', fontSize: '.9rem', padding: '9px 12px' } as const;
 const label = { display: 'block', fontFamily: 'var(--font-mono)', fontSize: '.58rem', letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--dim)', marginBottom: 6 } as const;
@@ -31,6 +36,7 @@ export default function LojaPage() {
   const [lojas, setLojas] = useState<Array<{ id: string; nome: string; razaoSocial: string }> | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [interrupcoes, setInterrupcoes] = useState<Interrupcao[] | null>(null);
+  const [pausasNaoLidas, setPausasNaoLidas] = useState(false);
   const [turnos, setTurnos] = useState<Turno[] | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [savingH, setSavingH] = useState(false);
@@ -39,12 +45,19 @@ export default function LojaPage() {
   const [pDesc, setPDesc] = useState('Pausa manual');
   const [pIni, setPIni] = useState('');
   const [pFim, setPFim] = useState('');
+  const mexeu = useRef({ ini: false, fim: false }); // o campo que a pessoa já escolheu: a sugestão não passa por cima dele
+  const [fuso, setFuso] = useState<string | null>(null); // o último lido: uma volta do painel sem o detalhe não o apaga
 
   const carregarPainel = useCallback(async () => {
-    try { setPainel(await api.loja.painel()); setErro(null); } catch (e: any) { setErro(e.message); }
+    try {
+      const p = await api.loja.painel();
+      setPainel(p);
+      if (p.detalhe?.fuso) setFuso(p.detalhe.fuso);
+      setErro(null);
+    } catch (e: any) { setErro(e.message); }
   }, []);
   const carregarInterrupcoes = useCallback(async () => {
-    try { setInterrupcoes((await api.loja.interrupcoes()).interrupcoes); } catch { /* mantém */ }
+    try { setInterrupcoes((await api.loja.interrupcoes()).interrupcoes); setPausasNaoLidas(false); } catch { setPausasNaoLidas(true); /* mantém a última lista */ }
   }, []);
   const carregarHorarios = useCallback(async () => {
     try {
@@ -58,19 +71,24 @@ export default function LojaPage() {
     carregarInterrupcoes();
     carregarHorarios();
     api.loja.lojas().then((r) => setLojas(r.lojas)).catch(() => {}); // lojas vinculadas ao app (GET /merchants)
-    const now = new Date();
-    setPIni(paraInput(now));
-    setPFim(paraInput(new Date(now.getTime() + 60 * 60 * 1000)));
     // status: polling mínimo de 30s (limite do iFood)
     const t = setInterval(carregarPainel, 30000);
     return () => clearInterval(t);
   }, [carregarPainel, carregarInterrupcoes, carregarHorarios]);
 
+  // sugere "agora, por uma hora" no relógio da loja; até o painel dizer o fuso dela, no do navegador
+  useEffect(() => {
+    const agora = Date.now();
+    if (!mexeu.current.ini) setPIni(paraInput(new Date(agora), fuso));
+    if (!mexeu.current.fim) setPFim(paraInput(new Date(agora + 60 * 60 * 1000), fuso));
+  }, [fuso]);
+
   async function criarPausa() {
     if (!pIni || !pFim) return toast('Informe início e fim.');
     setOcupado(true);
     try {
-      const r = await api.loja.criarInterrupcao({ descricao: pDesc.trim() || 'Pausa', inicio: new Date(pIni).toISOString(), fim: new Date(pFim).toISOString() });
+      // vai o que a pessoa digitou, sem fuso: já é a hora da loja
+      const r = await api.loja.criarInterrupcao({ descricao: pDesc.trim() || 'Pausa', inicio: pIni, fim: pFim });
       if (r.ok) { toast('<b style="color:var(--green)">Pausa criada</b> ✓'); setTimeout(() => { carregarInterrupcoes(); carregarPainel(); }, 1500); }
       else toast(`Erro: ${r.erro}${r.codigo ? ` (${r.codigo})` : ''}`);
     } catch (e: any) { toast(`Erro: ${e.message}`); } finally { setOcupado(false); }
@@ -178,7 +196,13 @@ export default function LojaPage() {
       {/* INTERRUPÇÕES */}
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="mono" style={{ color: 'var(--dim)', marginBottom: 10 }}>pausas programadas (interrupções)</div>
-        {interrupcoes && interrupcoes.length === 0 && <div className="sub" style={{ marginTop: 0 }}>Nenhuma pausa ativa.</div>}
+        {pausasNaoLidas && (
+          <div className="sub" role="status" style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span>Não consegui ler as pausas no iFood agora.</span>
+            <button className="btn ghost mini" onClick={carregarInterrupcoes}>Tentar de novo</button>
+          </div>
+        )}
+        {!pausasNaoLidas && interrupcoes && interrupcoes.length === 0 && <div className="sub" style={{ marginTop: 0 }}>Nenhuma pausa ativa.</div>}
         {interrupcoes?.map((i) => (
           <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 160 }}>
@@ -191,11 +215,11 @@ export default function LojaPage() {
         {/* nova pausa */}
         <div style={{ borderTop: '1px solid var(--line)', marginTop: 8, paddingTop: 12, display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 160 }}><div style={label}>descrição</div><input style={{ ...box, width: '100%' }} value={pDesc} onChange={(e) => setPDesc(e.target.value)} placeholder="Motivo da pausa" /></div>
-          <div><div style={label}>início</div><input type="datetime-local" style={box} value={pIni} onChange={(e) => setPIni(e.target.value)} /></div>
-          <div><div style={label}>fim</div><input type="datetime-local" style={box} value={pFim} onChange={(e) => setPFim(e.target.value)} /></div>
+          <div><div style={label}>início</div><input type="datetime-local" style={box} value={pIni} onChange={(e) => { mexeu.current.ini = true; setPIni(e.target.value); }} /></div>
+          <div><div style={label}>fim</div><input type="datetime-local" style={box} value={pFim} onChange={(e) => { mexeu.current.fim = true; setPFim(e.target.value); }} /></div>
           <button className="btn" disabled={ocupado} onClick={criarPausa}>{ocupado ? '…' : 'Criar pausa'}</button>
         </div>
-        <div className="sub" style={{ marginTop: 8, fontSize: '.68rem' }}>Ao pausar, a loja para de receber pedidos no período. O iFood só permite cancelar uma pausa alguns minutos após criá-la.</div>
+        <div className="sub" style={{ marginTop: 8, fontSize: '.68rem' }}>Início e fim valem na hora da loja. Ao pausar, a loja para de receber pedidos no período. O iFood só permite cancelar uma pausa alguns minutos após criá-la.</div>
       </div>
 
       {/* HORÁRIOS */}

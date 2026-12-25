@@ -5,7 +5,8 @@
  * o escopo dela no catálogo de permissões (`ligacao.regras.ts`).
  *
  * As que gravam levam o argumento `chaveIdempotencia` (8–100) e passam por
- * `escrita()`: a mesma chave com o mesmo pedido devolve a mesma resposta.
+ * `escrita()`: a mesma chave com o mesmo pedido devolve a mesma resposta (a que
+ * veio com `pode_repetir: true` tenta de novo).
  */
 import * as z from 'zod/v4';
 
@@ -393,10 +394,15 @@ const interrupcaoCriar: Ferramenta = {
       {
         title: 'Pausar a loja (interrupção)',
         description:
-          'Cria uma pausa programada da LOJA inteira no iFood (não de um item), com início e fim em ISO 8601 (duração de 1 minuto a 7 dias). A resposta traz o id da pausa (use em interrupcao_remover), início, fim e descrição. Se já houver uma pausa no período, recusa com o código interrupcao_sobreposta e os dados da pausa que já vale.',
+          'Cria uma pausa programada da LOJA inteira no iFood (não de um item), com início e fim em ISO 8601 (duração de 1 minuto a 7 dias). ' +
+          'Texto sem fuso é a hora da loja (2026-11-10T14:00:00); com Z ou deslocamento é um instante, convertido para a hora da loja. ' +
+          'A resposta traz o id da pausa (use em interrupcao_remover), a descrição, o início e o fim que ficaram gravados no iFood, na hora da loja com o deslocamento (2026-11-10T14:00:00-03:00), e confere: ' +
+          'true (gravou o horário pedido), false (gravou outro horário: confira antes de contar com a pausa) ou null (não deu para conferir: não li o horário gravado ou o fuso da loja, ou ela fica fora do horário de Brasília; início e fim são os enviados). ' +
+          'Se o iFood recusar um início que já passou, a pausa começa um minuto depois de agora. ' +
+          'Se já houver uma pausa no período, recusa com o código interrupcao_sobreposta e os dados da pausa que já vale; sem conseguir ver qual é, com erro_ifood, e pode repetir.',
         inputSchema: z.object({
-          inicio: z.string().describe('Início da pausa, em ISO 8601.'),
-          fim: z.string().describe('Fim da pausa, em ISO 8601.'),
+          inicio: z.string().describe('Início da pausa, em ISO 8601. Sem fuso é a hora da loja; com Z ou deslocamento também serve.'),
+          fim: z.string().describe('Fim da pausa, em ISO 8601. Sem fuso é a hora da loja; com Z ou deslocamento também serve.'),
           descricao: z.string().max(200).optional().describe('O motivo da pausa, até 200 letras (opcional).'),
           chaveIdempotencia: CHAVE_IDEMPOTENCIA,
         }),
@@ -438,7 +444,8 @@ const interrupcoesListar: Ferramenta = {
       'interrupcoes_listar',
       {
         title: 'Listar as pausas da loja',
-        description: 'As pausas (interrupções) vigentes e futuras da LOJA no iFood, cada uma com id, início, fim e descrição. Use para conferir o que está pausado.',
+        description:
+          'As pausas (interrupções) vigentes e futuras da LOJA no iFood, cada uma com id, início, fim e descrição. Início e fim vêm na hora da loja, com o deslocamento (2026-11-10T14:00:00-03:00). Use para conferir o que está pausado.',
         inputSchema: z.object({}),
         annotations: LEITURA,
       },

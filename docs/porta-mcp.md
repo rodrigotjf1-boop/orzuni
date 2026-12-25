@@ -93,9 +93,9 @@ Toda tool que grava exige o argumento `chaveIdempotencia` (8–100 chars). A loj
 | `item_ler`            | `catalogo.ler` | GET `/itens/{pdv}`  | `{ codigo_pdv }` |
 | `complementos_listar` | `catalogo.ler` | GET `/complementos` | `{}` |
 | `alertas_listar`      | `vigia.ler`    | GET `/vigia/alertas`| `{}` (itens fora do ar + "desde quando") |
-| `loja_status_ler`     | `loja.ler`     | GET `/loja`         | `{}` |
+| `loja_status_ler`     | `loja.ler`     | GET `/loja`         | `{}` (`detalhe.fuso` = o fuso da loja, pela UF do cadastro no iFood) |
 | `loja_horarios_ler`   | `loja.ler`     | GET `/loja/horarios`| `{}` |
-| `interrupcoes_listar` | `loja.ler`     | GET `/loja/interrupcoes` | `{}` (pausas vigentes e futuras: id, início, fim, descrição) |
+| `interrupcoes_listar` | `loja.ler`     | GET `/loja/interrupcoes` | `{}` (pausas vigentes e futuras: id, início, fim, descrição; início e fim na **hora da loja, com o deslocamento**) |
 
 ### Escrita (com `chaveIdempotencia`)
 | Tool | Permissão | Rota REST traduzida | Argumentos |
@@ -111,7 +111,7 @@ Toda tool que grava exige o argumento `chaveIdempotencia` (8–100 chars). A loj
 | `item_foto_definir`   | `catalogo.escrever` | upload + PUT `/items` (foto) | `{ codigo_pdv, imagem, chaveIdempotencia }` — `imagem` em **data-URI** JPEG/png (`data:image/jpeg;base64,…`), **até 8 MB** (iFood recomenda quadrada, ≥ 300×300 px); acima do teto → `recusado`/`imagem_grande` antes do iFood; resposta `dados:{foto:true}` (R3) |
 | `complemento_nome_definir` | `catalogo.escrever` | PUT `/products/{id}` (nome da opção) | `{ codigo_pdv \| opcao_id, nome, chaveIdempotencia }` — renomeia TODAS as opções com o código (como o preço); **nome ≤ 100**; resposta lista cada opção (R3) |
 | `item_codigo_pdv_definir` | `catalogo.escrever` | PUT `/items` (externalCode) | `{ codigo_pdv, codigo_pdv_novo, chaveIdempotencia }` — recusa `codigo_ja_existe` se o novo já está em uso; resposta `dados:{de,para}` (R3) |
-| `interrupcao_criar`   | `loja.escrever`   | POST `/loja/interrupcoes`   | `{ inicio, fim, descricao?, chaveIdempotencia }` (pausa a LOJA; duração 1 min–7 dias; devolve `interrupcao_id`, início, fim e descrição; 409 → `interrupcao_sobreposta` + a pausa que já vale) |
+| `interrupcao_criar`   | `loja.escrever`   | POST `/loja/interrupcoes`   | `{ inicio, fim, descricao?, chaveIdempotencia }` (pausa a LOJA; duração 1 min–7 dias; `inicio`/`fim` em ISO 8601: **sem fuso = hora da loja**, com Z ou deslocamento = um instante; devolve `interrupcao_id`, descrição, o início e o fim **gravados no iFood** e `confere`; 409 → `interrupcao_sobreposta` + a pausa que já vale) |
 | `interrupcao_remover` | `loja.escrever`   | DELETE `/loja/interrupcoes/{id}` | `{ interrupcao_id, chaveIdempotencia }` — "reabrir agora"; **idempotente** (já removida/inexistente = sucesso) |
 
 ### Envelope de resposta das escritas (`structuredContent`)
@@ -121,16 +121,26 @@ de R$ 19,90 para R$ 29,90.`), na recusa o motivo (ex.: `Código de PDV "137" nã
 iFood desta loja.`) —, **nunca o JSON**. Quem precisa dos campos (`situacao`/`codigo`/`pode_repetir`/
 `opcoes`) lê o `structuredContent`; um cliente que só guarda o texto não corta o envelope nem mostra JSON cru.
 - `situacao`: `aplicado` · `sem_mudanca` · `nao_encontrado` · `parcial` · `recusado`.
-- `repetido`: `true` quando a resposta veio da MESMA `chaveIdempotencia` (não gravou de novo).
+- `repetido`: `true` quando a resposta veio da MESMA `chaveIdempotencia` (não gravou de novo). O que volta com
+  `pode_repetir: true` não fica guardado: a mesma chave, com o mesmo pedido, tenta de novo.
 - `antes` / `depois`: o preço antes e depois (nas tools de preço de item).
 - `opcoes`: `[{ grupo, optionId, antes?, depois?, situacao }]` — cada opção tocada por `complemento_preco_definir`/`_pausar`/`_reativar`/`complemento_nome_definir` por código de PDV, inclusive as `sem_mudanca`.
 - `dados`: extras da tool (ex.: `batchId`/`ignorados` em `precos_em_massa`; `campos:[{campo,antes,depois}]` em `item_editar`; `{de,para}` em `item_codigo_pdv_definir`).
+- `confere` (só em `interrupcao_criar`): se o horário que ficou gravado no iFood é o enviado, com folga de 60 s.
+  `true` = é; `false` = o iFood gravou OUTRO horário (`inicio`/`fim` trazem o gravado; nada é desfeito sozinho:
+  quem pediu decide); `null` = não deu para conferir (`inicio`/`fim` são os enviados): não li o horário gravado; não li o
+  fuso da loja, e a hora foi calculada pela de Brasília; ou a loja fica fora do relógio de Brasília (AC, AM, RR, RO, MT e
+  MS). `null` nunca quer dizer "errado".
+  ⚠️ **O limite do fuso:** ele sai da UF do endereço, e o iFood não informa o que a loja tem lá. Uma loja de Manaus que
+  esteja nele no relógio de Brasília gravaria igualzinho o enviado, com a pausa uma hora fora. Por isso os seis estados
+  ficam em `null` até uma loja REAL de lá ser conferida no Portal do iFood. A loja de teste do iFood não serve de prova: o
+  endereço dela é no Acre, e quem já integrou viu a pausa valer nela no relógio de Brasília.
 - Recusa (`situacao` `nao_encontrado`/`recusado` → também `isError: true`): `codigo` distinto + `pode_repetir`.
   Códigos: `pdv_inexistente` (não repetir) · `ifood_indisponivel` (**pode repetir**) · `dados_invalidos` (nome >100 / descrição >500 devolvem o limite na frase) ·
   `conflito` · `erro_ifood` · `erro_interno` (pode repetir) · `chave_reutilizada` (chaveIdempotencia reusada com outro pedido) ·
   `codigo_ja_existe` (R3, `item_codigo_pdv_definir`: o novo código já está em uso) · `opcao_inexistente` (R3, `complemento_nome_definir` por `opcao_id`).
-  Pausa da loja (interrupção): `interrupcao_sobreposta` (não repetir; `dados.interrupcao` = a pausa que já vale: id, início, fim, descrição) ·
-  `interrupcao_duracao_invalida` (fora de 1 min–7 dias) · `interrupcao_datas_invalidas` (início/fim não-ISO) · `interrupcao_recem_criada` (**pode repetir**; criada há pouco, aguarde para remover).
+  Pausa da loja (interrupção): `interrupcao_sobreposta` (não repetir; traz SEMPRE `dados.interrupcao` = a pausa que já vale: id, início, fim, descrição; sem conseguir ver qual é, a recusa é `erro_ifood` com `pode_repetir: true`) ·
+  `interrupcao_duracao_invalida` (fora de 1 min–7 dias) · `interrupcao_datas_invalidas` (início/fim fora do ISO 8601, ou um dia que não existe, como 30/02) · `interrupcao_recem_criada` (**pode repetir**; criada há pouco, aguarde para remover).
 - "Loja fechada/desligada" **não** é um código de tool: a loja revogada no Orzuni dá **403 `conta-bloqueada`**
   no portão (antes da tool); a situação de abertura é consultada por `loja_status_ler`.
 
@@ -167,6 +177,7 @@ LADO DA PORTA (o id não envelhece no Regem). A resposta lista cada opção (gru
 - `categorias_listar` → `{ categorias: [{ nome, template, itens, ordem }] }` (`ordem` = posição no iFood — R3).
 - `complementos_listar` → `{ grupos: [{ id, nome, tipo, min, max, ordem, opcoes:[{ id(=optionId), nome, preco, status, pdv, imagem, ordem }], itens:[{ nome, pdv }] }] }` (sem paginação; `ordem` dos grupos e das opções = ordem do iFood — R3).
 - `item_ler` → detalhe do item (inclui `descricao`) + `complementos:[{ grupo, obrigatorio, min, max, opcoes:[{ nome, status, preco, pdv, imagem }] }]`.
+- `interrupcoes_listar` → `{ interrupcoes: [{ id, descricao, inicio, fim }] }` (`inicio`/`fim` como `2026-11-10T14:00:00-03:00`: a hora da loja, com o deslocamento). Lista vazia = nenhuma pausa; a leitura que o iFood não entregou volta como erro da ferramenta (`isError`), nunca como lista vazia — e também quando há pausa mas o cadastro da loja nunca foi lido: sem ele não se sabe a hora dela.
 - `contexto`: `DEFAULT` (o padrão que o Regem usa), mais `INDOOR`/`WHITELABEL` quando a loja tiver.
 - **Limite:** 120 chamadas/min por ligação; estouro → 429 `limite-de-chamadas` com `Retry-After`.
 
@@ -214,3 +225,14 @@ O produto entra no hub pelo `ClienteHub` do pacote comum (`backend/src/hub/`), *
   Teto da foto: **8 MB** (data-URI) — o corpo do `POST /v1/mcp` é limitado a 12 MB em `main.ts` e base64 infla
   ~1,37×; acima de 8 MB decodificados a porta devolve `recusado`/`imagem_grande` antes de chamar o iFood. A
   **dimensão** quem valida é o iFood (recomenda quadrada, ≥ 300×300 px); imagem pequena demais volta como erro do iFood.
+- **O10** — a pausa da loja na **hora da loja**. O iFood lê `start`/`end` como o relógio da loja e descarta o fuso: o
+  instante em UTC que a porta repassava cru começava três horas depois (em São Paulo), com a resposta dizendo
+  `aplicado`. Agora `interrupcao_criar` manda a hora da loja sem fuso (o fuso sai da UF do cadastro no iFood, guardado por
+  12 h; sem a UF, o horário de Brasília) e devolve o que ficou GRAVADO, com `confere` (só é `true` onde dá para provar a
+  hora: ver o limite do fuso, no envelope); `interrupcoes_listar` e a pausa que já vale (409) voltam com o deslocamento.
+  Contrato **1.4.0** (aditivo): quem já mandava com Z ou deslocamento não muda nada. Início que já passou: se o iFood o
+  recusar (400), a porta repete **uma** vez com um minuto à frente de agora. O 409 só vira `interrupcao_sobreposta` (recusa
+  final) com a pausa que já vale na mão: a lista do iFood pode levar até 60 s para mostrá-la, e até lá a resposta é
+  `erro_ifood`, que pode repetir. A lista que o iFood não entregou é erro, nunca "nenhuma pausa". E, em todas as escritas,
+  o que volta com `pode_repetir: true` deixou de ficar guardado na `chaveIdempotencia`: o Regem tira a pausa com uma chave
+  por pausa, e a recusa do primeiro minuto (`interrupcao_recem_criada`) voltava para sempre, sem o iFood ser chamado.

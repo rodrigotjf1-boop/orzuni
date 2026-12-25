@@ -3,7 +3,7 @@
  * a idempotência pelo `chaveIdempotencia`, o isolamento entre lojas e o
  * `tools/list` mostrar só o que a credencial pode usar.
  */
-import { Module, type INestApplication, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
+import { Module, ServiceUnavailableException, type INestApplication, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
@@ -97,9 +97,12 @@ async function subirPorta() {
     return new Date();
   });
   // pausa da loja (F5 do Regem): o serviço devolve o envelope pronto; aqui só confirmamos o fio + o escopo.
-  const pausarLojaPorta = jest.fn(async () => ({ situacao: 'aplicado' as const, dados: { interrupcao_id: 'int-1', inicio: '2026-11-10T14:00:00Z', fim: '2026-11-10T14:30:00Z', descricao: 'Pico' } }));
+  const pausarLojaPorta = jest.fn(async () => ({
+    situacao: 'aplicado' as const,
+    dados: { interrupcao_id: 'int-1', inicio: '2026-11-10T11:00:00-03:00', fim: '2026-11-10T11:30:00-03:00', confere: true as boolean | null, descricao: 'Pico' },
+  }));
   const removerPausaPorta = jest.fn(async () => ({ situacao: 'aplicado' as const, dados: { interrupcao_id: 'int-1', removida: true } }));
-  const interrupcoesLoja = jest.fn(async () => [{ id: 'int-1', descricao: 'Pico', inicio: '2026-11-10T14:00:00Z', fim: '2026-11-10T14:30:00Z' }]);
+  const interrupcoesLoja = jest.fn(async () => [{ id: 'int-1', descricao: 'Pico', inicio: '2026-11-10T11:00:00-03:00', fim: '2026-11-10T11:30:00-03:00' }]);
   // R3 (gestão do catálogo): nome/descrição do item, troca de código, nome da opção
   const definirNomeDescricaoItem = jest.fn(async () => ({ situacao: 'aplicado' as const, dados: { campos: [{ campo: 'nome', antes: 'X-Burger', depois: 'X-Bacon' }] } }));
   const definirCodigoPdvItem = jest.fn(async () => ({ situacao: 'aplicado' as const, dados: { de: '2051', para: '9001' } }));
@@ -270,7 +273,7 @@ describe('a porta MCP do Orzuni — idempotência, isolamento e tools/list', () 
     expect(nomesEscrever).toEqual(expect.arrayContaining(['interrupcao_criar', 'interrupcao_remover']));
   });
 
-  it('interrupcao_criar pausa a loja e devolve o id/início/fim/descrição; a frase é pt-BR (§6)', async () => {
+  it('interrupcao_criar pausa a loja e devolve o id, o horário gravado e se confere; a frase é pt-BR (§6)', async () => {
     const ligacao = p.ligacao(['loja.escrever'], 'm9');
     const r = await chamar(p.origem, dmsId.emitir({ scope: 'loja.escrever' }), ligacao, 'tools/call', 'interrupcao_criar', {
       inicio: '2026-11-10T14:00:00Z',
@@ -280,9 +283,36 @@ describe('a porta MCP do Orzuni — idempotência, isolamento e tools/list', () 
     });
     expect(r.corpo.result.isError).toBeUndefined();
     expect(p.pausarLojaPorta).toHaveBeenCalledWith('m9', { inicio: '2026-11-10T14:00:00Z', fim: '2026-11-10T14:30:00Z', descricao: 'Pico' });
-    expect(r.corpo.result.structuredContent).toMatchObject({ situacao: 'aplicado', interrupcao_id: 'int-1', repetido: false });
+    expect(r.corpo.result.structuredContent).toEqual({
+      situacao: 'aplicado',
+      repetido: false,
+      interrupcao_id: 'int-1',
+      inicio: '2026-11-10T11:00:00-03:00',
+      fim: '2026-11-10T11:30:00-03:00',
+      confere: true,
+      descricao: 'Pico',
+    });
     expect(r.corpo.result.content[0].text).toMatch(/Loja pausada no iFood\./);
     expect(() => JSON.parse(r.corpo.result.content[0].text)).toThrow();
+  });
+
+  it.each([
+    [false, 'O iFood criou a pausa, mas gravou outro horário: confira o início e o fim.'],
+    [null, 'O iFood criou a pausa, mas não deu para conferir em que horário ela vale.'],
+  ])('interrupcao_criar com confere=%s: a frase não diz que a loja está pausada', async (confere, frase) => {
+    p.pausarLojaPorta.mockResolvedValueOnce({
+      situacao: 'aplicado',
+      dados: { interrupcao_id: 'int-2', inicio: '2026-11-10T14:00:00-03:00', fim: '2026-11-10T14:30:00-03:00', confere, descricao: 'Pico' },
+    });
+    const r = await chamar(p.origem, dmsId.emitir({ scope: 'loja.escrever' }), p.ligacao(['loja.escrever'], 'm9'), 'tools/call', 'interrupcao_criar', {
+      inicio: '2026-11-10T14:00:00Z',
+      fim: '2026-11-10T14:30:00Z',
+      chaveIdempotencia: `pausa-m9-${confere}`,
+    });
+    // a pausa existe (não é recusa): quem pediu recebe o id e o horário, e decide
+    expect(r.corpo.result.isError).toBeUndefined();
+    expect(r.corpo.result.structuredContent).toMatchObject({ situacao: 'aplicado', interrupcao_id: 'int-2', confere, inicio: '2026-11-10T14:00:00-03:00' });
+    expect(r.corpo.result.content[0].text).toBe(frase);
   });
 
   it('interrupcao_remover tira a pausa pelo id e responde pt-BR', async () => {
@@ -299,7 +329,15 @@ describe('a porta MCP do Orzuni — idempotência, isolamento e tools/list', () 
     const r = await chamar(p.origem, dmsId.emitir(), ligacao, 'tools/call', 'interrupcoes_listar');
     expect(r.corpo.result.isError).toBeUndefined();
     expect(p.interrupcoesLoja).toHaveBeenCalledWith('m9');
-    expect(JSON.parse(r.corpo.result.content[0].text).interrupcoes[0]).toMatchObject({ id: 'int-1', descricao: 'Pico' });
+    expect(JSON.parse(r.corpo.result.content[0].text).interrupcoes).toEqual([{ id: 'int-1', descricao: 'Pico', inicio: '2026-11-10T11:00:00-03:00', fim: '2026-11-10T11:30:00-03:00' }]);
+  });
+
+  it('interrupcoes_listar com o iFood fora do ar é erro da ferramenta, nunca a lista vazia', async () => {
+    p.interrupcoesLoja.mockRejectedValueOnce(new ServiceUnavailableException('Não consegui ler as pausas no iFood agora (HTTP 503). Tente de novo em instantes.'));
+    const r = await chamar(p.origem, dmsId.emitir(), p.ligacao(['loja.ler'], 'm9'), 'tools/call', 'interrupcoes_listar');
+    expect(r.corpo.result.isError).toBe(true);
+    expect(r.corpo.result.content[0].text).toMatch(/Tente de novo/);
+    expect(r.corpo.result.content[0].text).not.toContain('interrupcoes');
   });
 
   it('as ferramentas R3 aparecem no tools/list com catalogo.escrever (e não sem)', async () => {

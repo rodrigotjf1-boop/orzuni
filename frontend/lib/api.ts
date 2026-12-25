@@ -74,6 +74,7 @@ export interface LojaPainel {
     tipo?: string;
     statusCadastral?: string;
     endereco: { rua?: string; numero?: string; bairro?: string; cidade?: string; uf?: string; cep?: string } | null;
+    fuso?: string | null; // o da loja (IANA), pela UF do cadastro: a hora das pausas é a dela
     operacoes: string[];
   } | null;
   status: {
@@ -85,6 +86,7 @@ export interface LojaPainel {
     validacoes: Array<{ id: string; estado: string; titulo: string; subtitulo: string }>;
   } | null;
 }
+/** `inicio`/`fim` na hora da loja, com o deslocamento (2026-12-24T18:00:01-03:00). */
 export interface Interrupcao { id: string; descricao: string; inicio: string; fim: string }
 export interface TurnoHorario { id?: string; dia: string; inicio: string; duracao: number }
 
