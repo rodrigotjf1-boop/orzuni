@@ -65,7 +65,7 @@ export class LojaController {
     return { interrupcoes: await this.loja.interrupcoes(await this.merchant(req, loja)) };
   }
 
-  /** POST /v1/loja/interrupcoes — cria uma pausa (início/fim ISO). */
+  /** POST /v1/loja/interrupcoes — cria uma pausa (início/fim ISO 8601: sem fuso é a hora da loja; com fuso, um instante). */
   @Requer('loja:escrever')
   @Post('interrupcoes')
   async criarInterrupcao(

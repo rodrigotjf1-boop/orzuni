@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Porta de integração do Orzuni",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "description": "A porta MCP que os produtos da DMS ligados à loja usam para ver e mexer no cardápio da loja no iFood: itens, preços, pausas, complementos e os alertas do vigia. Credencial: o token do DMS ID com o segredo da ligação (DMS-Ligacao).",
     "x-dms-produto": "orzuni",
     "x-dms-pacote": "0.13.0"
@@ -231,7 +231,7 @@
     },
     {
       "nome": "interrupcoes_listar",
-      "descricao": "As pausas (interrupções) vigentes e futuras da LOJA no iFood, cada uma com id, início, fim e descrição. Use para conferir o que está pausado.",
+      "descricao": "As pausas (interrupções) vigentes e futuras da LOJA no iFood, cada uma com id, início, fim e descrição. Início e fim vêm na hora da loja, com o deslocamento (2026-11-10T14:00:00-03:00). Use para conferir o que está pausado.",
       "permissao": "loja.ler",
       "esquemaEntrada": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -530,7 +530,7 @@
     },
     {
       "nome": "item_foto_definir",
-      "descricao": "Troca a FOTO de UM item no iFood, pelo código de PDV. A foto vai em data-URI (data:image/jpeg;base64,… ou png).",
+      "descricao": "Troca a FOTO de UM item no iFood, pelo código de PDV. A foto vai em data-URI JPEG ou png (data:image/jpeg;base64,…), de até 8 MB. O iFood recomenda imagem quadrada, no mínimo 300×300 px; a dimensão quem valida é o iFood. Foto grande demais volta recusada (codigo imagem_grande) antes de ir ao iFood.",
       "permissao": "catalogo.escrever",
       "esquemaEntrada": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -545,7 +545,7 @@
           "imagem": {
             "type": "string",
             "minLength": 1,
-            "description": "A foto em data-URI: data:image/jpeg;base64,… (ou png)."
+            "description": "A foto em data-URI: data:image/jpeg;base64,… (ou png). JPEG/PNG, até 8 MB, quadrada e ≥ 300×300 px."
           },
           "chaveIdempotencia": {
             "type": "string",
@@ -641,7 +641,7 @@
     },
     {
       "nome": "interrupcao_criar",
-      "descricao": "Cria uma pausa programada da LOJA inteira no iFood (não de um item), com início e fim em ISO 8601 (duração de 1 minuto a 7 dias). A resposta traz o id da pausa (use em interrupcao_remover), início, fim e descrição. Se já houver uma pausa no período, recusa com o código interrupcao_sobreposta e os dados da pausa que já vale.",
+      "descricao": "Cria uma pausa programada da LOJA inteira no iFood (não de um item), com início e fim em ISO 8601 (duração de 1 minuto a 7 dias). Texto sem fuso é a hora da loja (2026-11-10T14:00:00); com Z ou deslocamento é um instante, convertido para a hora da loja. A resposta traz o id da pausa (use em interrupcao_remover), a descrição, o início e o fim que ficaram gravados no iFood, na hora da loja com o deslocamento (2026-11-10T14:00:00-03:00), e confere: true (gravou o horário pedido), false (gravou outro horário: confira antes de contar com a pausa) ou null (não deu para conferir: não li o horário gravado ou o fuso da loja, ou ela fica fora do horário de Brasília; início e fim são os enviados). Se o iFood recusar um início que já passou, a pausa começa um minuto depois de agora. Se já houver uma pausa no período, recusa com o código interrupcao_sobreposta e os dados da pausa que já vale; sem conseguir ver qual é, com erro_ifood, e pode repetir.",
       "permissao": "loja.escrever",
       "esquemaEntrada": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -649,11 +649,11 @@
         "properties": {
           "inicio": {
             "type": "string",
-            "description": "Início da pausa, em ISO 8601."
+            "description": "Início da pausa, em ISO 8601. Sem fuso é a hora da loja; com Z ou deslocamento também serve."
           },
           "fim": {
             "type": "string",
-            "description": "Fim da pausa, em ISO 8601."
+            "description": "Fim da pausa, em ISO 8601. Sem fuso é a hora da loja; com Z ou deslocamento também serve."
           },
           "descricao": {
             "description": "O motivo da pausa, até 200 letras (opcional).",

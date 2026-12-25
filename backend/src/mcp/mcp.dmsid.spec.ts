@@ -11,7 +11,7 @@ import { Module, type INestApplication, type MiddlewareConsumer, type NestModule
 import { Test } from '@nestjs/testing';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -275,6 +275,8 @@ describe('a porta MCP do Orzuni pela via do DMS ID', () => {
   it('o manifesto da porta (Padrão §13): sem credencial, fora do prefixo, e passa no kit do manifesto', async () => {
     const esperado = JSON.parse(JSON.stringify(manifestoDaPorta()));
     if (process.env.ATUALIZAR_MANIFESTO) writeFileSync(ARQUIVO_DO_MANIFESTO, JSON.stringify(esperado, null, 2) + '\n');
+    // O guardado é o do código: mudou uma descrição e não regravou, para aqui (o kit só confere a forma do arquivo).
+    expect(JSON.parse(readFileSync(ARQUIVO_DO_MANIFESTO, 'utf8'))).toEqual(esperado);
 
     const r = await fetch(`${p.origem}/${CAMINHO_DO_MANIFESTO}`);
     expect(r.status).toBe(200);

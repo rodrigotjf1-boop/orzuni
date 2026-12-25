@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { IfoodAuthService } from './ifood-auth.service';
 import { TelemetriaService } from '../telemetria/telemetria.service';
 
@@ -82,13 +82,18 @@ export class IfoodMerchantService {
     return status === 200 && Array.isArray(data) ? data : [];
   }
 
-  /** Interrupções (pausas) ativas/programadas. */
+  /**
+   * Interrupções (pausas) ativas/programadas. `start`/`end` voltam no relógio da loja, sem fuso. A leitura que falha LANÇA:
+   * lista vazia quer dizer "nenhuma pausa", e quem confere a pausa por aqui não pode confundir as duas coisas.
+   */
   async interrupcoes(merchantId: string): Promise<any[]> {
     const { status, data } = await this.req<any[]>('GET', `/merchants/${merchantId}/interruptions`);
-    return status === 200 && Array.isArray(data) ? data : [];
+    if (status === 204) return [];
+    if (status === 200 && Array.isArray(data)) return data;
+    throw new ServiceUnavailableException(`Não consegui ler as pausas no iFood agora (HTTP ${status}). Tente de novo em instantes.`);
   }
 
-  /** Cria uma interrupção (pausa) por período. `start`/`end` em ISO 8601. */
+  /** Cria uma interrupção (pausa) por período. `start`/`end` na HORA DA LOJA, sem fuso: o iFood descarta o fuso do texto. */
   async criarInterrupcao(merchantId: string, body: { description: string; start: string; end: string }): Promise<{ status: number; data: any }> {
     return this.req('POST', `/merchants/${merchantId}/interruptions`, body);
   }

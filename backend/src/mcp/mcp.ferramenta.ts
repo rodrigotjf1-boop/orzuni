@@ -125,6 +125,8 @@ function fraseEscrita(r: ResultadoEscrita): string {
     if ('de' in r.dados && 'para' in r.dados) return `Código de PDV alterado de ${String(r.dados.de)} para ${String(r.dados.para)}.`;
     // pausa da LOJA inteira (interrupção)
     if ('removida' in r.dados) return r.dados.ja_estava_removida ? 'Essa pausa já não existia no iFood (nada a fazer).' : 'Pausa removida no iFood.';
+    if (r.dados.confere === false) return 'O iFood criou a pausa, mas gravou outro horário: confira o início e o fim.';
+    if (r.dados.confere === null) return 'O iFood criou a pausa, mas não deu para conferir em que horário ela vale.';
     if ('interrupcao_id' in r.dados) return 'Loja pausada no iFood.';
   }
   return 'Feito.';
@@ -145,6 +147,8 @@ function montarEscrita(r: ResultadoEscrita, repetido: boolean): RespostaFerramen
 /**
  * Ferramenta que grava: a mesma `chaveIdempotencia` com o MESMO pedido devolve o
  * resultado guardado (com `repetido: true`); com outro pedido, recusa (Padrão §6).
+ * O que voltou com `pode_repetir: true` não se guarda: quem repete manda a mesma
+ * chave, e a recusa de um tropeço passageiro voltaria para sempre, sem ir ao iFood.
  * Guardado por ligação. A `fn` devolve o resultado detalhado da escrita.
  */
 export async function escrita(
@@ -168,7 +172,9 @@ export async function escrita(
     // falha inesperada não é guardada: pode ser transitória e dar certo na próxima.
     return traduzErro(nome, e, { situacao: 'recusado', repetido: false });
   }
-  if (guardadas.size > 5000) guardadas.clear();
-  guardadas.set(k, { impressao, resultado: r });
+  if (r.pode_repetir !== true) {
+    if (guardadas.size > 5000) guardadas.clear();
+    guardadas.set(k, { impressao, resultado: r });
+  }
   return montarEscrita(r, false);
 }

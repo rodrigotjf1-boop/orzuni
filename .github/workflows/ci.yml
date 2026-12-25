@@ -10,7 +10,7 @@ on:
 # A27: o zizmor confere). As acoes vem presas pelo commit, com a versao no comentario; o Dependabot as atualiza (A28).
 #
 # O primeiro passo de cada job e o harden-runner (AG0, A30), que anota cada conexao que o executor abre
-# (egress-policy: audit = so anota, nao barra). No job que instala do npm (build), as pecas vem pelo Secure Registry
+# (egress-policy: audit = so anota, nao barra). Quem instala do npm (build, testes) recebe as pecas pelo Secure Registry
 # dele: versao publicada ha menos de 3 dias (o mesmo prazo do Dependabot e do .npmrc de cada pasta) e peca conhecida
 # como comprometida nao sao entregues, e o npm ci para. Por isso o setup-node vai sem o cache do npm: a peca que viesse
 # do cache nao passaria pelo registro. A politica das pecas em si (script de instalacao so o revisado no "allowScripts"
@@ -56,6 +56,41 @@ jobs:
         env:
           NODE_ENV: production
       - run: npm run build
+
+  # Os testes do backend: o job acima so monta. Aqui o npm ci traz tambem as pecas de desenvolvimento (jest, ts-jest),
+  # que la ficam de fora de proposito. As specs que pedem um Postgres (ORZUNI_TEST_PG_URL) pulam sem a variavel.
+  testes:
+    name: testes do backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          check-latest: true
+          package-manager-cache: false
+      - run: node -v
+      - run: npm ci
+      - run: npm test
+      # O executor esta em UTC; o PC de quem desenvolve, nao. Conta de hora que depende do fuso da maquina passa num e
+      # falha no outro: as da pausa da loja rodam nos dois.
+      - name: A hora da loja com a maquina no fuso de Sao Paulo
+        run: npm test -- src/loja
+        env:
+          TZ: America/Sao_Paulo
 
   # O Dokploy monta a API com o Nixpacks (o log do deploy diz "Nixpacks v1.41.0" e "setup | nodejs_24, npm-9_x"), e
   # o npm ci de la confere o lock de outro jeito que o do job acima: um lock que passa aqui pode parar o deploy com
