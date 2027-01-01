@@ -19,6 +19,16 @@ export interface AlertaAberto {
   caiuEm: number;
 }
 
+/** Um item na última leitura do vigia: o estado, desde quando (epoch ms) e, fora do ar, o motivo do alerta aberto. */
+export interface ItemDoVigia {
+  itemId: string;
+  externalCode: string | null;
+  nome: string;
+  noAr: boolean;
+  desde: number;
+  motivo: string | null;
+}
+
 // tenant único por enquanto (multi-tenant vem depois).
 const TENANT_PADRAO = '00000000-0000-0000-0000-000000000001';
 
@@ -171,6 +181,30 @@ export class StoreService implements OnModuleInit {
     } catch (e: any) {
       this.logger.warn(`setEstado falhou: ${e?.message ?? e}`);
     }
+  }
+
+  /**
+   * O cardápio da ÚLTIMA leitura do vigia, para os avisos ao Mister. O item que sumiu do cardápio fica de fora (a linha
+   * dele não é mais atualizada). Fora do ar, o `desde` é o do alerta aberto quando ele for mais antigo: é a hora da
+   * queda, que não anda. Ao contrário dos outros, LANÇA quando o banco falha: "não li" não pode parecer "voltou".
+   */
+  async itensDoVigia(merchantId: string): Promise<{ lidoEm: Date | null; itens: ItemDoVigia[] }> {
+    if (!this.pool) return { lidoEm: null, itens: [] };
+    const conta = await this.contaId(merchantId);
+    const { rows } = await this.pool.query(
+      `select e.item_id, e.external_code, e.nome, e.no_ar, e.atualizado_em, a.motivo,
+              (extract(epoch from case when e.no_ar then e.desde else least(e.desde, a.caiu_em) end)*1000)::bigint as desde
+         from item_estado e
+         left join lateral (select motivo, caiu_em from alerta
+                             where conta_id = e.conta_id and item_id = e.item_id and resolvido_em is null
+                             order by caiu_em limit 1) a on not e.no_ar
+        where e.conta_id = $1 and e.atualizado_em = (select max(atualizado_em) from item_estado where conta_id = $1)`,
+      [conta],
+    );
+    return {
+      lidoEm: rows[0]?.atualizado_em ?? null,
+      itens: rows.map((r) => ({ itemId: r.item_id, externalCode: r.external_code, nome: r.nome ?? '', noAr: r.no_ar, desde: Number(r.desde), motivo: r.motivo })),
+    };
   }
 
   // ---- alertas ----

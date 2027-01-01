@@ -120,12 +120,22 @@ export function nomeDaConta(lojaDoIfood: string | null | undefined, email: strin
   return nome.slice(0, 120);
 }
 
-/** O corpo do pedido empurrado (`POST /integracao/autorizacao/pedido`). O Orzuni não tem CNPJ da conta: não manda. */
-export function corpoDoPedido(d: { volta: string; estado: string; desafio: string; contaNome: string; contaEmail: string }): Record<string, string> {
+/**
+ * O corpo do pedido empurrado (`POST /integracao/autorizacao/pedido`). O Orzuni não tem CNPJ da conta: não manda. As
+ * `opcionais` vão no mesmo `scope`; o Regem sabe quais o presidente pode deixar desligadas.
+ */
+export function corpoDoPedido(d: {
+  volta: string;
+  estado: string;
+  desafio: string;
+  contaNome: string;
+  contaEmail: string;
+  opcionais?: readonly string[];
+}): Record<string, string> {
   return {
     response_type: 'code',
     redirect_uri: d.volta,
-    scope: LEITURAS_DO_REGEM.join(' '),
+    scope: [...LEITURAS_DO_REGEM, ...(d.opcionais ?? [])].join(' '),
     state: d.estado,
     code_challenge: d.desafio,
     code_challenge_method: 'S256',

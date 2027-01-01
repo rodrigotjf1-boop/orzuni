@@ -5,6 +5,7 @@ import type { DadosItem } from '../catalogo/validacao';
 import { ContaService } from '../conta/conta.service';
 import { StoreService } from '../store/store.service';
 import { cifrar, decifrar } from '../common/cifra';
+import { misterGuardado } from './avisos-ao-mister.regras';
 import { type LojaDoRegem, RegemCliqueService } from './regem-clique.service';
 
 // IMPORTAÇÃO DO CARDÁPIO DO REGEM → iFood (pelo Orzuni), Fase 1. Contrato do Regem #854
@@ -165,7 +166,7 @@ export class ImportacaoRegemService {
        values ($1, $2, $3)
        on conflict (tenant_id) do update
          set base_url = excluded.base_url, token_cifrado = excluded.token_cifrado,
-             ultimo_resumo = case when conexao_regem.origem = 'clique' then null else conexao_regem.ultimo_resumo end,
+             ultimo_resumo = case when conexao_regem.origem = 'clique' then ${misterGuardado('conexao_regem')} else conexao_regem.ultimo_resumo end,
              ultima_importacao = case when conexao_regem.origem = 'clique' then null else conexao_regem.ultima_importacao end,
              origem = 'chave', loja_regem_id = null, loja_regem_nome = null, atualizado_em = now()`,
       [tenant, REGEM_BASE, cifrar(segredo)],
@@ -213,10 +214,12 @@ export class ImportacaoRegemService {
     const resumo: ResumoImportacao = { criados, jaExistiam, semCodigo, semPrecoIfoodOuNoIfood: semPreco, falhas };
     // guarda o resumo e a VERSÃO do retrato (para o próximo ?versao=)
     await this.store
-      .query(`update conexao_regem set ultima_importacao = now(), ultimo_resumo = $2, atualizado_em = now() where tenant_id = $1`, [
-        tenant,
-        JSON.stringify({ ...resumo, versao: dados?.versao ?? null }),
-      ])
+      .query(
+        `update conexao_regem
+            set ultima_importacao = now(), ultimo_resumo = $2::jsonb || coalesce(${misterGuardado('conexao_regem')}, '{}'::jsonb), atualizado_em = now()
+          where tenant_id = $1`,
+        [tenant, JSON.stringify({ ...resumo, versao: dados?.versao ?? null })],
+      )
       .catch((e) => this.logger.warn(`gravar resumo falhou: ${e?.message ?? e}`));
     return resumo;
   }
@@ -240,9 +243,8 @@ export class ImportacaoRegemService {
       [tenant],
     );
     if (!rows.length) return { conectado: false, clique };
-    const resumo = rows[0].ultimo_resumo ?? undefined;
-    // não devolve a `versao` interna do retrato para a tela
-    if (resumo && typeof resumo === 'object') delete (resumo as Record<string, unknown>).versao;
+    // a `versao` interna do retrato e o que foi mandado ao Mister não vão para a tela
+    const { versao: _versao, mister: _mister, ...resumo } = (rows[0].ultimo_resumo ?? {}) as Record<string, unknown>;
     const peloClique = rows[0].origem === 'clique';
     return {
       conectado: true,
@@ -251,7 +253,7 @@ export class ImportacaoRegemService {
       loja: peloClique && rows[0].loja_regem_id ? { id: rows[0].loja_regem_id, nome: rows[0].loja_regem_nome ?? 'Loja do Regem' } : null,
       lojas: peloClique ? await this.clique.lojas(tenant) : [],
       ultimaImportacao: rows[0].ultima_importacao ?? undefined,
-      ultimoResumo: resumo,
+      ultimoResumo: Object.keys(resumo).length ? resumo : undefined,
     };
   }
 

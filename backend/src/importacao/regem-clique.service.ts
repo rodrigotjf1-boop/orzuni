@@ -4,6 +4,7 @@ import { cifrar, decifrar } from '../common/cifra';
 import { ContaService } from '../conta/conta.service';
 import { ClienteDmsId } from '../dms/integracao-dms';
 import { StoreService } from '../store/store.service';
+import { avisosAoMisterLigados, misterGuardado, PERMISSAO_DO_MISTER } from './avisos-ao-mister.regras';
 import {
   type ConfigDoClique,
   type LojaLigada,
@@ -80,6 +81,17 @@ export class RegemCliqueService {
     return { c: config, dmsId };
   }
 
+  /**
+   * A porta dos avisos ao Mister: o endereço do Regem e o token do DMS ID só com a permissão deles, à parte do da leitura
+   * do cardápio. `null` com o clique desligado. O erro do DMS ID sai como veio: quem manda precisa saber qual foi.
+   */
+  get portaDoMister(): { recurso: string; token: () => Promise<string>; esquecer: () => void } | null {
+    const { config, dmsId } = this.atual;
+    if (!config.ligado || !dmsId || !this.store.temBanco) return null;
+    const { recurso } = config;
+    return { recurso, token: () => dmsId.token(recurso, [PERMISSAO_DO_MISTER]), esquecer: () => dmsId.esquecer(recurso, [PERMISSAO_DO_MISTER]) };
+  }
+
   // ───────────────────────────── a chamada ao Regem ─────────────────────────────
 
   /** Os cabeçalhos da via do DMS ID: o token do aplicativo e o segredo da ligação da loja. */
@@ -142,7 +154,14 @@ export class RegemCliqueService {
     const p = gerarPedido();
     const r = await this.chamar(
       '/autorizacao/pedido',
-      corpoDoPedido({ volta: c.volta, estado: p.estado, desafio: p.desafio, contaNome: nomeDaConta(lojas[0]?.nome, dono.email), contaEmail: dono.email }),
+      corpoDoPedido({
+        volta: c.volta,
+        estado: p.estado,
+        desafio: p.desafio,
+        contaNome: nomeDaConta(lojas[0]?.nome, dono.email),
+        contaEmail: dono.email,
+        opcionais: avisosAoMisterLigados() ? [PERMISSAO_DO_MISTER] : [],
+      }),
     );
     const numero = (r.corpo as { request_uri?: unknown } | null)?.request_uri;
     if (r.status !== 201 || !formatoDoNumero(numero)) {
@@ -208,7 +227,10 @@ export class RegemCliqueService {
     return { situacao: 'conectado', lojas: lojas.map((l) => ({ id: l.lojaId, nome: l.nome })), emUso: { id: emUso.lojaId, nome: emUso.nome } };
   }
 
-  /** Guarda a ligação de cada loja (cifrada) e põe uma em uso, na mesma transação. Trocou de loja: o resumo recomeça. */
+  /**
+   * Guarda a ligação de cada loja (cifrada) e põe uma em uso, na mesma transação. Trocou de loja: o resumo recomeça. Dos
+   * avisos ao Mister fica só o que falta encerrar: a parada e a espera eram da ligação de antes.
+   */
   private async guardar(tenant: string, api: string, lojas: LojaLigada[]): Promise<LojaLigada> {
     return this.store.transacao(async (q) => {
       // a linha da conta primeiro, travada: duas voltas da mesma conta não se cruzam (a primeira conexão de todas não
@@ -238,7 +260,11 @@ export class RegemCliqueService {
          on conflict (tenant_id) do update
            set base_url = excluded.base_url, token_cifrado = excluded.token_cifrado, origem = 'clique',
                loja_regem_id = excluded.loja_regem_id, loja_regem_nome = excluded.loja_regem_nome,
-               ultimo_resumo = case when $6 then null else conexao_regem.ultimo_resumo end,
+               ultimo_resumo = nullif(
+                 case when $6 then '{}'::jsonb else coalesce(conexao_regem.ultimo_resumo, '{}'::jsonb) - 'mister' end
+                   || case when coalesce(conexao_regem.ultimo_resumo->'mister'->'abertas', '{}'::jsonb) = '{}'::jsonb then '{}'::jsonb
+                           else jsonb_build_object('mister', jsonb_build_object('abertas', conexao_regem.ultimo_resumo->'mister'->'abertas')) end,
+                 '{}'::jsonb),
                ultima_importacao = case when $6 then null else conexao_regem.ultima_importacao end,
                atualizado_em = now()`,
         [tenant, api, cifrar(uso.ligacao), uso.lojaId, uso.nome, mudou],
@@ -267,7 +293,7 @@ export class RegemCliqueService {
     const [l] = await this.store.query(
       `update conexao_regem c
           set token_cifrado = g.ligacao_cifrada, loja_regem_id = g.loja_regem_id, loja_regem_nome = g.loja_regem_nome,
-              ultimo_resumo = case when c.loja_regem_id is distinct from g.loja_regem_id then null else c.ultimo_resumo end,
+              ultimo_resumo = case when c.loja_regem_id is distinct from g.loja_regem_id then ${misterGuardado('c')} else c.ultimo_resumo end,
               ultima_importacao = case when c.loja_regem_id is distinct from g.loja_regem_id then null else c.ultima_importacao end,
               atualizado_em = now()
          from conexao_regem_ligacao g
