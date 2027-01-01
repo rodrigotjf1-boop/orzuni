@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 
 import { SessaoGuard } from '../auth/sessao.guard';
+import { AvisosAoMisterService } from './avisos-ao-mister.service';
 import { ImportacaoRegemService } from './importacao-regem.service';
 import { RegemCliqueService } from './regem-clique.service';
 
@@ -19,12 +20,14 @@ export class ImportacaoRegemController {
   constructor(
     private readonly svc: ImportacaoRegemService,
     private readonly clique: RegemCliqueService,
+    private readonly avisos: AvisosAoMisterService,
   ) {}
 
-  /** A conexão está configurada? Por onde, com qual loja do Regem, última importação e resumo. */
+  /** A conexão está configurada? Por onde, com qual loja do Regem, última importação, resumo e os avisos ao Mister. */
   @Get()
-  status(@Req() req: any) {
-    return this.svc.status(req.usuario.tenant);
+  async status(@Req() req: any) {
+    const { tenant } = req.usuario;
+    return { ...(await this.svc.status(tenant)), avisosAoMister: await this.avisos.situacao(tenant) };
   }
 
   /** Conecta a leitura do Regem (chave de integração). A base é fixa; o token é guardado cifrado. */

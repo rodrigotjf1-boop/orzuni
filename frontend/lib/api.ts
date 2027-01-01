@@ -160,6 +160,8 @@ export interface StatusImportarRegem {
   lojas?: LojaDoRegem[];
   ultimaImportacao?: string;
   ultimoResumo?: ResumoImportacao | null;
+  /** Os avisos de item fora do ar ao Mister, do Regem. Só vem com eles ligados no servidor e a conexão pelo clique. */
+  avisosAoMister?: 'ligados' | 'sem_permissao' | 'parados' | 'sem_loja_do_ifood';
 }
 
 export const api = {

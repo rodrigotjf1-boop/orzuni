@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api, type LojaDoRegem, type ResumoImportacao } from '@/lib/api';
+import { api, type LojaDoRegem, type ResumoImportacao, type StatusImportarRegem } from '@/lib/api';
 
 // "Importar do Regem". A conexão nasce de dois jeitos (plano "Clique Orzuni → Regem" do hub, 13/11/2026):
 //  - pelo CLIQUE ("Conectar pelo Regem"): o dono vai ao Regem, autoriza como presidente e volta ligado, sem chave;
@@ -17,6 +17,13 @@ const campo: React.CSSProperties = {
   fontSize: '.95rem',
   padding: '12px 14px',
   marginBottom: 12,
+};
+
+const AVISOS_AO_MISTER: Record<NonNullable<StatusImportarRegem['avisosAoMister']>, string> = {
+  ligados: 'ligados',
+  sem_permissao: 'desligados (a loja não deu a permissão)',
+  parados: 'parados: conecte de novo',
+  sem_loja_do_ifood: 'desligados (não dá para saber qual loja do iFood é a desta loja do Regem)',
 };
 
 function Resumo({ r }: { r: ResumoImportacao }) {
@@ -55,6 +62,7 @@ export default function ImportarPage() {
   const [lojas, setLojas] = useState<LojaDoRegem[]>([]);
   const [ultima, setUltima] = useState<string | undefined>();
   const [ultimoResumo, setUltimoResumo] = useState<ResumoImportacao | null>(null);
+  const [avisosAoMister, setAvisosAoMister] = useState<StatusImportarRegem['avisosAoMister']>();
 
   const [token, setToken] = useState('');
   const [salvando, setSalvando] = useState(false);
@@ -76,6 +84,7 @@ export default function ImportarPage() {
       setLojas(s.lojas ?? []);
       setUltima(s.ultimaImportacao);
       setUltimoResumo((s.ultimoResumo as ResumoImportacao) ?? null);
+      setAvisosAoMister(s.avisosAoMister);
       return s;
     } catch {
       setMsg('Não consegui carregar a conexão agora. Tente de novo em instantes.');
@@ -222,6 +231,7 @@ export default function ImportarPage() {
             {peloClique ? (
               <div className="sub" style={{ marginBottom: 12 }}>
                 Conectado à loja <strong style={{ color: 'var(--cream)' }}>{loja?.nome ?? 'do Regem'}</strong> do Regem. O Orzuni só lê o cardápio e o preço do iFood de lá.
+                {avisosAoMister && <div style={{ marginTop: 6 }}>Avisos ao Mister: {AVISOS_AO_MISTER[avisosAoMister]}</div>}
               </div>
             ) : conectado ? (
               <div className="sub" style={{ marginBottom: 12 }}>

@@ -14,7 +14,8 @@ Para ler, o Orzuni precisa da autorização da loja. Ela nasce de dois jeitos:
 | **Pela chave colada** (suporte) | A distribuição emite a chave `rgm_it_` da loja e o dono cola em "Tenho uma chave de integração" | A chave, cifrada |
 
 `conexao_regem.origem` diz qual vale (`clique` ou `chave`). O que o Orzuni lê é o mesmo nos dois: o cardápio e o preço do
-iFood. Nenhuma escrita, nada de vendas nem de clientes.
+iFood. Nenhuma escrita, nada de vendas nem de clientes. Pelo clique, e só com a permissão da loja, o Orzuni também manda os
+avisos ao Mister (abaixo).
 
 ## O caminho do clique (Padrão DMS §3)
 
@@ -50,6 +51,26 @@ desligou o Orzuni em Configurações › Aplicativos conectados, no Regem), a te
 Quando o presidente autoriza pelo clique, o Regem troca o acesso antigo daquela loja: a chave `rgm_it_` que o Orzuni
 tinha para ela para de valer na hora.
 
+## Os avisos ao Mister: o item fora do ar (Padrão DMS §15.6)
+
+O Orzuni conta ao Regem, só em fatos, que um item saiu do ar no iFood; quem escreve a frase, escolhe a hora e pergunta ao
+dono é o Mister, do Regem. O que o Orzuni já mostra e avisa continua como é. Nasce **desligado** (`AVISOS_AO_MISTER=1` na
+API) e só vale para quem se conectou pelo clique.
+
+| Item | Como é |
+|---|---|
+| **Permissão** | Com a chave ligada, o pedido de conexão leva também `mister.propostas.enviar`, opcional. Quem já conectou conecta de novo e liga a permissão no Regem. Sem ela na resposta, a conexão vale do mesmo jeito e nada sai. |
+| **De onde vem** | Do que o vigia já gravou (`item_estado` e `alerta`); nenhuma chamada a mais ao iFood. Leitura com mais de 10 min não diz como o item está: nada é mandado nem encerrado até a próxima. |
+| **Mandar** | `POST {Regem}/api/v1/integracao/mister/propostas`, com mais de 10 min fora do ar e de hora em hora enquanto durar: a mesma `chave`, o mesmo `desde` (a hora da queda) e `lido_em` novo. O token do DMS ID é à parte, só com essa permissão. A assinatura (§9) usa o segredo da própria ligação. |
+| **A chave** | `orzuni/item/<loja do Regem>/<código PDV>`: a conta pode ligar mais de uma loja, e a mesma chave não serve para duas. Código PDV com espaço, acento ou barra: no lugar dele, o id do item no iFood. Item sem código PDV não vai. |
+| **Motivo** | Item pausado: `pausado`. Grupo obrigatório sem opção: `grupo_sem_opcao`. Nos outros casos, o aviso vai sem motivo. |
+| **Encerrar** | `POST …/propostas/encerrar`: `resolvido` quando o item volta; `cancelado` quando ele sai do cardápio, muda de código, está fora há mais de 7 dias, ou a loja do iFood sai da conta. |
+| **A loja** | Cada loja do iFood vai pela loja do Regem que se ligou a ela (pelo clique que nasce no Regem, `ligacao_dms`). Sem essa ligação, e com uma loja só do iFood na conta, vale a loja do Regem em uso. Nos outros casos não dá para saber: nada sai, e a tela diz. |
+| **Os tetos do Regem** | 20 avisos abertos por loja e 60 envios por hora em cada ligação. O Orzuni conta os dois e manda primeiro o que caiu há mais tempo. |
+| **Guardar** | A chave `mister` de `conexao_regem.ultimo_resumo` (sem migration), só a rotina escreve nela: o que está aberto, a espera pedida pelo Regem e a vez da cópia da API. A importação e a troca de loja a conservam; o clique novo conserva só o que falta encerrar. |
+| **Respostas** | 401 do token: outro token, uma vez. Ligação inválida ou suspensa e permissão retirada: para até um clique novo. 404 sem o nome do problema: no dia seguinte. 429 e 503: o `Retry-After`. 400 e 422: o mesmo corpo não vai de novo. Sem resposta: a volta seguinte repete. |
+| **Código** | `avisos-ao-mister.regras.ts` (puro) e `avisos-ao-mister.service.ts` (a cada 2 min), em `backend/src/importacao/`. Testes: `avisos-ao-mister.regras.spec.ts` e `avisos-ao-mister.pg.spec.ts`. |
+
 ## O que a distribuição configura
 
 Tudo nasce desligado: sem `ORZUNI_REGEM_CLIQUE=true`, a tela é a de antes (só a chave colada) e as rotas do clique
@@ -61,6 +82,7 @@ recusam.
 | DMS ID | O aplicativo do Orzuni com as permissões `catalogo.ler` e `catalogo.ifood.ler` no recurso do Regem. |
 | EasyPanel, API do Regem | `DMS_ID_APLICATIVOS` com `"orzuni":"<client_id do aplicativo do Orzuni>"`. |
 | EasyPanel, API do Orzuni | `ORZUNI_REGEM_CLIQUE=true`. O aplicativo é o mesmo do hub: `DMS_ID_EMISSOR`, `HUB_APLICATIVO` e `HUB_SEGREDO`, que já existem. |
+| API do Orzuni, para os avisos ao Mister | `AVISOS_AO_MISTER=1`, só depois de o Regem e o DMS ID conhecerem `mister.propostas.enviar` para o aplicativo do Orzuni: antes disso o Regem recusa o pedido de conexão inteiro. |
 
 Só para teste e desenvolvimento: `ORZUNI_REGEM_BASE` (a API do Regem), `ORZUNI_REGEM_APP_URL` (o site do Regem) e
 `ORZUNI_APP_URL` (o site do Orzuni). Os padrões são os de produção. O endereço de volta
