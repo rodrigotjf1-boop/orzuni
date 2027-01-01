@@ -15,6 +15,8 @@ export const EMPRESA = '00000000-0000-4000-8000-00000000e001';
 export type Chegou = { rota: 'loja' | 'propostas' | 'encerrar'; corpo: any; token: string; ligacao: string };
 export type Resposta = { status: number; corpo?: unknown; cabecalhos?: Record<string, string> };
 
+type ComoResponder = Resposta | 'cai' | undefined;
+
 const ROTAS: Readonly<Record<string, Chegou['rota']>> = { loja: 'loja', 'mister/propostas': 'propostas', 'mister/propostas/encerrar': 'encerrar' };
 
 export class RegemDoMister {
@@ -23,7 +25,7 @@ export class RegemDoMister {
   /** O que o Regem recusaria: o teste exige que fique vazio. */
   tortos: string[] = [];
   /** A resposta da próxima chamada a cada rota: `'cai'` derruba a conexão. */
-  responder: Partial<Record<Chegou['rota'], (c: Chegou) => Resposta | 'cai' | undefined>> = {};
+  responder: Partial<Record<Chegou['rota'], (c: Chegou) => ComoResponder | Promise<ComoResponder>>> = {};
   agora: () => Date = () => new Date();
   /** A loja de cada ligação; a que não está aqui responde por `lojaId`. */
   lojaDaLigacao: Record<string, string> = {};
@@ -45,13 +47,15 @@ export class RegemDoMister {
         const c: Chegou = { rota, corpo: texto ? JSON.parse(texto) : null, token: String(req.headers.authorization), ligacao: String(req.headers['dms-ligacao']) };
         if (rota !== 'loja') this.conferir(c, req.headers, texto);
         this.chegou.push(c);
-        const r = this.responder[rota]?.(c) ?? this.certa(c);
-        if (r === 'cai') {
-          req.socket.destroy();
-          return;
-        }
-        res.writeHead(r.status, { 'content-type': 'application/json', ...r.cabecalhos });
-        res.end(JSON.stringify(r.corpo ?? {}));
+        void Promise.resolve(this.responder[rota]?.(c)).then((dita) => {
+          const r = dita ?? this.certa(c);
+          if (r === 'cai') {
+            req.socket.destroy();
+            return;
+          }
+          res.writeHead(r.status, { 'content-type': 'application/json', ...r.cabecalhos });
+          res.end(JSON.stringify(r.corpo ?? {}));
+        });
       });
     });
     await new Promise<void>((ok) => this.servidor!.listen(0, '127.0.0.1', () => ok()));

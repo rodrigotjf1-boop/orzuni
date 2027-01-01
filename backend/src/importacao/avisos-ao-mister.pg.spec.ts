@@ -232,8 +232,14 @@ descrever('avisos ao Mister (Postgres)', () => {
   it('a resposta do primeiro aviso se perde: repete com a mesma chave, e encerra o que talvez entrou', async () => {
     const c = await conta();
     await varrer(c.merchant, [{ pdv: '1', pausado: true }]);
-    regem.responder.propostas = () => 'cai';
+    let durante: unknown;
+    regem.responder.propostas = async () => {
+      durante ??= (await resumo(c.tenant)).mister.abertas;
+      return 'cai' as const;
+    };
     await depoisDe(11, c.merchant, [{ pdv: '1', pausado: true }]);
+    // anotado antes de mandar: a API que cai no meio do envio ainda sabe o que encerrar
+    expect(durante).toEqual({ [`orzuni/item/${LOJA}/1`]: { loja: LOJA, desde: new Date(INICIO).toISOString(), enviadaEm: null } });
     await depoisDe(2, c.merchant, [{ pdv: '1', pausado: true }]);
     await depoisDe(2, c.merchant, []); // cardápio vazio não é leitura: nada muda
     await depoisDe(2, c.merchant, [{ pdv: '2' }]); // saiu do cardápio
@@ -419,6 +425,20 @@ descrever('avisos ao Mister (Postgres)', () => {
     expect(await resumo(c.tenant)).toEqual({ criados: 3, versao: 'v1' });
   });
 
+  it('clique novo no meio do envio: a volta velha não grava a parada nem apaga o que talvez entrou', async () => {
+    const c = await conta();
+    await varrer(c.merchant, [{ pdv: '1', pausado: true }]);
+    regem.responder.propostas = async () => {
+      await (api.clique as unknown as { guardar: (t: string, a: string, l: unknown[]) => Promise<unknown> }).guardar(c.tenant, regem.api, [{ lojaId: LOJA, nome: 'Loja', ligacao: LIGACAO, prefixo: null, permissoes: [...LEITURAS, PERMISSAO_DO_MISTER] }]);
+      return problema(401, 'ligacao-invalida');
+    };
+    await depoisDe(11, c.merchant, [{ pdv: '1', pausado: true }]);
+    expect(await api.avisos.situacao(c.tenant)).toBe('ligados');
+    regem.responder = {};
+    await depoisDe(2, c.merchant, [{ pdv: '1' }]);
+    expect(regem.envios()).toEqual(['aviso', 'encerrar resolvido']);
+  });
+
   it('duas cópias da API ao mesmo tempo: um aviso só', async () => {
     const c = await conta();
     await varrer(c.merchant, [{ pdv: '1', pausado: true }]);
@@ -426,6 +446,16 @@ descrever('avisos ao Mister (Postgres)', () => {
     await varrer(c.merchant, [{ pdv: '1', pausado: true }]);
     await Promise.all([api.avisos.volta(), copiaDaApi().avisos.volta()]);
     expect(regem.envios()).toEqual(['aviso']);
+
+    // na repetição, a outra cópia roda inteira enquanto o Regem ainda não respondeu à primeira
+    let cruzou = 0;
+    regem.responder.propostas = async () => {
+      if (++cruzou === 1) await copiaDaApi().avisos.volta();
+      return undefined;
+    };
+    await depoisDe(60, c.merchant, [{ pdv: '1', pausado: true }]);
+    expect(cruzou).toBe(1);
+    expect(regem.envios()).toEqual(['aviso', 'aviso']);
   });
 
   it('a falha de uma conta não para as outras', async () => {
